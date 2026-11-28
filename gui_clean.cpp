@@ -40,6 +40,12 @@
 #include <QMouseEvent>
 #include <QPaintEvent>
 #include <QPainter>
+#include <QPalette>
+#include <QGroupBox>
+#include <QInputDialog>
+#include <QFormLayout>
+#include <QGridLayout>
+#include <QStackedWidget>
 #include <QPixmap>
 #include <QPoint>
 #include <QPushButton>
@@ -74,6 +80,25 @@ static int g_zoom = 100;                          // percent
 static int g_pending_pk = -1;                     // key the "New key?" question is about
 static std::function<void(int)> g_openDlg;        // grid double-click -> dialog
 
+static QIcon mkicon(const char *kind);
+// native icon from the desktop theme if there is one (Breeze etc.), our drawn icon otherwise
+static QIcon ribicon(const char *rib, const char *fallback)
+{
+    static const struct { const char *rib, *theme; } tm[] = {
+        {"rib_new","document-new"},{"rib_open","document-open"},{"rib_recent","document-open-recent"},
+        {"rib_undo","edit-undo"},{"rib_close","document-close"},{"rib_exit","application-exit"},
+        {"rib_upload","document-send"},{"rib_copy","edit-copy"},{"rib_paste","edit-paste"},
+        {"rib_del","edit-delete"},{"rib_swap","object-flip-horizontal"},{"rib_pdf","application-pdf"},
+        {"rib_templ","document-open"},{"rib_restore","view-history"},{"rib_modadd","list-add"},
+        {"rib_moddel","list-remove"},{"rib_settings","configure"},{"rib_about","help-about"} };
+    for (const auto &e : tm)
+        if (QString::fromLatin1(rib) == QLatin1String(e.rib)) {
+            const QIcon ic = QIcon::fromTheme(QString::fromLatin1(e.theme));
+            if (!ic.isNull()) return ic;
+        }
+    return mkicon(fallback);
+}
+
 static QIcon mkicon(const char *kind)
 {
     QPixmap im(32, 32);
@@ -92,26 +117,46 @@ static QIcon mkicon(const char *kind)
     else if (k == "up") { pt.drawLine(16, 26, 16, 8); pt.drawLine(16, 8, 10, 14); pt.drawLine(16, 8, 22, 14); pt.drawLine(8, 28, 24, 28); }
     else if (k == "gear") { pt.drawEllipse(16, 16, 10, 10); pt.drawEllipse(16, 16, 3, 3); }
     else if (k == "pencil") { pt.drawLine(8, 24, 24, 8); }
+    else if (k == "undo") { pt.drawLine(24, 24, 24, 13); pt.drawLine(24, 13, 10, 13); pt.drawLine(10, 13, 15, 8); pt.drawLine(10, 13, 15, 18); }
+    else if (k == "exit") { pt.drawRect(8, 7, 12, 18); pt.drawLine(20, 16, 27, 16); pt.drawLine(27, 16, 23, 12); pt.drawLine(27, 16, 23, 20); }
+    else if (k == "swap") { pt.drawLine(7, 12, 25, 12); pt.drawLine(25, 12, 20, 7); pt.drawLine(25, 21, 7, 21); pt.drawLine(7, 21, 12, 26); }
+    else if (k == "restore") { pt.drawEllipse(7, 7, 18, 18); pt.drawLine(16, 16, 16, 10); pt.drawLine(16, 16, 21, 16); }
     else if (k == "doc") { pt.drawRect(9, 7, 14, 18); pt.drawLine(12, 12, 20, 12); pt.drawLine(12, 17, 20, 17); }
     pt.end();
     return QIcon(im);
+}
+
+// Files without <Key> blocks (new files, templates) still need a board: default 16x8 grid, MCI128 numbering
+// (bottom row = 1..16). Separate from g_geom on purpose, so no synthetic geometry is ever saved into a pmap.
+static const QHash<int, KeyGeom> &view_geom()
+{
+    if (!g_geom.isEmpty()) return g_geom;
+    static QHash<int, KeyGeom> def;
+    if (def.isEmpty()) {
+        for (int r = 0; r < 8; ++r)
+            for (int c = 0; c < 16; ++c) {
+                KeyGeom k; k.x = c * 19000; k.y = r * 19000; k.w = 17000; k.h = 17000;
+                def.insert((7 - r) * 16 + c + 1, k);
+            }
+    }
+    return def;
 }
 
 static QImage sidePic(int w, int h)
 {
     QImage img(w, h, QImage::Format_ARGB32);
     img.fill(QColor(0, 0, 0, 0));
-    if (g_geom.isEmpty()) return img;
+    const QHash<int, KeyGeom> &G = view_geom();
     QPainter pt(&img);
     pt.setBrush(QColor(0xe6, 0xe7, 0xea)); pt.setPen(QColor(0x9a, 0xa0, 0xa8));
     int mx = 1, my = 1;
-    for (auto it = g_geom.cbegin(); it != g_geom.cend(); ++it) {
+    for (auto it = G.cbegin(); it != G.cend(); ++it) {
         const KeyGeom &k = it.value();
         mx = qMax(mx, k.x + k.w); my = qMax(my, k.y + k.h);
     }
     const double s = qMin(double(w - 8) / mx, double(h - 8) / my);
     const int xo = (w - int(mx * s)) / 2, yo = (h - int(my * s)) / 2;
-    for (auto it = g_geom.cbegin(); it != g_geom.cend(); ++it) {
+    for (auto it = G.cbegin(); it != G.cend(); ++it) {
         const KeyGeom &k = it.value();
         pt.drawRoundedRect(QRectF(xo + k.x * s, yo + k.y * s,
                                   qMax(1.5, k.w * s - 1), qMax(1.5, k.h * s - 1)), 1.5, 1.5);
@@ -148,9 +193,9 @@ public:
     void relayout()
     {
         cells.clear();
-        if (g_geom.isEmpty()) return;
+        const QHash<int, KeyGeom> &G = view_geom();
         int mx = 1, my = 1;
-        for (auto it = g_geom.cbegin(); it != g_geom.cend(); ++it) {
+        for (auto it = G.cbegin(); it != G.cend(); ++it) {
             const KeyGeom &k = it.value();
             mx = qMax(mx, k.x + k.w); my = qMax(my, k.y + k.h);
         }
@@ -159,7 +204,7 @@ public:
         const double s = fit * zf;
         const int xoff = qMax(8, int((width() - mx * s) / 2));
         const int yoff = qMax(8, int((height() - my * s) / 2));
-        for (auto it = g_geom.cbegin(); it != g_geom.cend(); ++it) {
+        for (auto it = G.cbegin(); it != G.cend(); ++it) {
             const KeyGeom &k = it.value();
             CellRC c;
             c.poskey = it.key();
@@ -260,6 +305,35 @@ static QString write_atomic(const QString &p, const QByteArray &bytes)
         QStringList modules;                   // hardware modules present (MSR/Barcode/OCR)
                 QString datefmt = QStringLiteral("DD.MM.YYYY"); int lang = 1; };
 
+// Explicit light theme: the window must look the same on every desktop theme (dark Plasma, Breeze, ...),
+// otherwise Qt widgets inherit light text on our light panels and become unreadable.
+static void apply_light_theme(QApplication &app)
+{
+    app.setStyle(QStringLiteral("Fusion"));
+    QPalette p;
+    const QColor win(0xec, 0xee, 0xf2), base(0xff, 0xff, 0xff), alt(0xf4, 0xf5, 0xf7), txt(0x1f, 0x2a, 0x33),
+                 btn(0xe3, 0xe6, 0xeb), dis(0x8a, 0x93, 0x9c), hi(0x4f, 0x7d, 0x96);
+    p.setColor(QPalette::Window, win);          p.setColor(QPalette::WindowText, txt);
+    p.setColor(QPalette::Base, base);           p.setColor(QPalette::AlternateBase, alt);
+    p.setColor(QPalette::Text, txt);            p.setColor(QPalette::Button, btn);
+    p.setColor(QPalette::ButtonText, txt);      p.setColor(QPalette::BrightText, Qt::white);
+    p.setColor(QPalette::Highlight, hi);        p.setColor(QPalette::HighlightedText, Qt::white);
+    p.setColor(QPalette::ToolTipBase, base);    p.setColor(QPalette::ToolTipText, txt);
+    p.setColor(QPalette::PlaceholderText, dis); p.setColor(QPalette::Link, hi);
+    p.setColor(QPalette::Disabled, QPalette::WindowText, dis);
+    p.setColor(QPalette::Disabled, QPalette::Text, dis);
+    p.setColor(QPalette::Disabled, QPalette::ButtonText, dis);
+    app.setPalette(p);
+}
+
+// Colors in a pmap are .NET Color.ToArgb() values (0xAARRGGBB, signed) -- the same layout as QRgb.
+// The old code decoded them as RGBA, so the vendor's default black text (-16777216) came out red.
+static QColor argb_color(int v, const QColor &dflt)
+{
+    if (v == -2) return dflt;                       // -2 = not set in the file
+    return QColor::fromRgba(QRgb(quint32(v)));
+}
+
 struct GuiApp {
     QApplication *app = nullptr;
     QWidget win;
@@ -302,6 +376,7 @@ struct GuiApp {
     QFontDialog * qpick = nullptr;
     QStringList g_backups;
     QVector<Map> g_snap;
+    bool g_in_load = false;                 // true while the dialog is being (re)filled from the model
     int pk_cur = -1;
     QVector<Layer> g_layers;
     QStringList g_deps;
@@ -429,6 +504,8 @@ struct GuiApp {
     std::function<void()> f_rename;
     std::function<void()> f_delete;
     std::function<void()> f_appear;
+    std::function<void()> f_dlg_apply;      // dialog controls -> model (the original's Save button)
+    std::function<void()> f_prev;           // live preview of the rule currently shown in the dialog
     std::function<void()> f_flags;
     std::function<void()> f_fnapply;
     std::function<void()> f_applymacro;
@@ -493,7 +570,9 @@ struct GuiApp {
     win.setObjectName("win");
     win.resize(1100, 640);
     win.setStyleSheet("#win{background-color:#eceef2;}");
-    if (auto *sh = QGuiApplication::styleHints()) sh->setColorScheme(Qt::ColorScheme::Light);   // fork 6.12 API: menus/dialogs render light even on a dark desktop
+#if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
+    if (auto *sh = QGuiApplication::styleHints()) sh->setColorScheme(Qt::ColorScheme::Light);
+#endif
 vwin = new QVBoxLayout(&win);
 
 menu = new QMenuBar(&win);
@@ -506,18 +585,26 @@ menu = new QMenuBar(&win);
 accent = new QWidget(&win);
     accent->setObjectName("accent");
     accent->setStyleSheet("#accent{background-color:#4f7d96;}");
-    accent->setMinimumHeight(6);
+    accent->setFixedHeight(8);
     vwin->insertWidget(1, accent);
 
 ribbon = new QWidget(&win);
     ribbon->setObjectName("ribbon");
 rv = new QVBoxLayout(ribbon);
+    rv->setContentsMargins(6, 2, 6, 2); rv->setSpacing(2);
 g_tab = 1;
 tabstrip = new QWidget(ribbon);
     tabstrip->setObjectName("tabstrip");
 th = new QHBoxLayout(tabstrip);
     rv->addWidget(tabstrip);
-    for (int t = 0; t < 5; ++t) { ribgrp[t] = new QWidget(ribbon); new QHBoxLayout(ribgrp[t]); }
+    for (int t = 0; t < 5; ++t) {
+        ribgrp[t] = new QWidget(ribbon);
+        ribgrp[t]->setObjectName(QStringLiteral("ribgrp%1").arg(t + 1));
+        QHBoxLayout *gl = new QHBoxLayout(ribgrp[t]);
+        gl->setContentsMargins(0, 0, 0, 0); gl->setSpacing(6);
+        ribgrp[t]->setMinimumHeight(72);
+        rv->addWidget(ribgrp[t]);              // was missing: groups were unmanaged children stacked at (0,0)
+    }
     rib_sync = [this] {
         for (int t = 0; t < 5; ++t)
             (g_tab == t + 1 ? ribgrp[t]->show() : ribgrp[t]->hide());
@@ -525,47 +612,60 @@ th = new QHBoxLayout(tabstrip);
     add_rib = [this](int tab, const char *name, const char *icon, const char *text = "") -> QToolButton * {
         QToolButton *b = new QToolButton(ribgrp[tab - 1]);
         b->setObjectName(name);
-        b->setIcon(mkicon(icon));
+        b->setIcon(ribicon(name, icon));
+        b->setIconSize(QSize(28, 28));
         b->setToolTip(QString::fromLatin1(name));
-        if (text[0]) { b->setText(QString::fromUtf8(text));
-                       b->setStyleSheet(QStringLiteral("QToolButton{font-size:6pt;}")); }
+        b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+        b->setAutoRaise(true);
+        b->setMinimumSize(78, 62);
+        if (text[0]) b->setText(QString::fromUtf8(text));
+        ribgrp[tab - 1]->layout()->addWidget(b);   // was missing: all buttons of a group sat on top of each other
         return b;
     };
 g_ribnew = nullptr; g_ribnew = add_rib(1, "rib_new", "plus", "New");
 g_ribopen = nullptr; g_ribopen = add_rib(1, "rib_open", "folder", "Open");
 g_ribrecent = nullptr; g_ribrecent = add_rib(1, "rib_recent", "list", "Recent");
-g_ribundo = nullptr; g_ribundo = add_rib(1, "rib_undo", "minus", "Undo");
+g_ribundo = nullptr; g_ribundo = add_rib(1, "rib_undo", "undo", "Undo");
 g_ribclose = nullptr; g_ribclose = add_rib(1, "rib_close", "x", "Close");
     if (g_ribclose && path.isEmpty()) g_ribclose->setEnabled(false);
-g_ribexit = nullptr; g_ribexit = add_rib(1, "rib_exit", "x", "Exit");
+g_ribexit = nullptr; g_ribexit = add_rib(1, "rib_exit", "exit", "Exit");
 g_upbtn = nullptr; g_upbtn = add_rib(1, "rib_upload", "up", "Upload");
 g_ribcopy = nullptr; g_ribcopy = add_rib(2, "rib_copy", "copy", "Copy");
 g_ribpaste = nullptr; g_ribpaste = add_rib(2, "rib_paste", "copy", "Paste");
 g_ribdels = nullptr; g_ribdels = add_rib(2, "rib_del", "trash", "Del");
-g_ribswap = nullptr; g_ribswap = add_rib(2, "rib_swap", "gear", "Swap");
+g_ribswap = nullptr; g_ribswap = add_rib(2, "rib_swap", "swap", "Swap");
 g_ribpdf = nullptr; g_ribpdf = add_rib(2, "rib_pdf", "doc", "PDF");
 g_ribtempl = nullptr; g_ribtempl = add_rib(2, "rib_templ", "pencil", "Tmpl");
-g_ribrestore2 = nullptr; g_ribrestore2 = add_rib(2, "rib_restore", "list", "Restore");
+g_ribrestore2 = nullptr; g_ribrestore2 = add_rib(2, "rib_restore", "restore", "Restore");
 
     g_ribmodadd = add_rib(3, "rib_modadd", "plus", "Mod+");
     g_ribmoddel = add_rib(3, "rib_moddel", "trash", "Mod-");
 g_ribset = nullptr; g_ribset = add_rib(4, "rib_settings", "gear", "Settings");
 g_ribabout = nullptr; g_ribabout = add_rib(5, "rib_about", "doc", "About");
 
+    for (int t = 0; t < 5; ++t) {               // every group gets a trailing stretch so buttons sit left-aligned
+        if (auto *gl = qobject_cast<QHBoxLayout *>(ribgrp[t]->layout())) gl->addStretch(1);
+    }
+    tabstrip->setStyleSheet(QStringLiteral(
+        "QToolButton{border:none;border-bottom:3px solid transparent;padding:5px 16px;font-size:10pt;}"
+        "QToolButton:checked{border-bottom:3px solid #4f7d96;font-weight:600;}"
+        "QToolButton:hover{background:#dfe4ea;}"));
+    th->setContentsMargins(0, 0, 0, 0); th->setSpacing(2);
     { const char *tic[5] = { "doc", "copy", "plus", "gear", "doc" };
       for (int t = 0; t < 5; ++t) {
           QToolButton *tb = new QToolButton(tabstrip);
           tb->setObjectName(QStringLiteral("tabBtn%1").arg(t + 1));
-          tb->setIcon(mkicon(tic[t]));
+          (void)tic;
+          tb->setText(QString::fromLatin1(caps[t]));        // text is part of the button now (was a separate, unclickable QLabel)
+          tb->setToolButtonStyle(Qt::ToolButtonTextOnly);
+          tb->setCheckable(true); tb->setAutoExclusive(true); tb->setChecked(t == 0);
           tb->setToolTip(QString::fromLatin1(caps[t]));
-          QLabel *tl = new QLabel(tabstrip);
-          tl->setObjectName(QStringLiteral("tabLbl%1").arg(t + 1));
-          tl->setText(QString::fromLatin1(caps[t]));
-          th->addWidget(tb); th->addWidget(tl);
+          th->addWidget(tb);
           tb->connect(tb, &QToolButton::clicked, [t,this]{ g_tab = t + 1; rib_sync(); if (g_openSettingsTab && t == 3) g_openSettingsTab(); });
       } }
+    th->addStretch(1);
     rib_sync();
-    vwin->insertWidget(2, ribbon);
+    vwin->insertWidget(1, ribbon);             // ribbon first, accent bar below it (as in the original)
 
     build_grid();
     build_overlays();
@@ -617,7 +717,9 @@ phead = new QLabel(QString::fromUtf8("Process:"), sidebar); phead->setObjectName
 procSel = new QComboBox(sidebar); procSel->setObjectName("procSel");
     procSel->addItem(QStringLiteral("Always"));
     for (const QString &pn : procs_of(pm)) procSel->addItem(pn);
-    sv->addWidget(logo); sv->addWidget(kpic); sv->addWidget(phead); sv->addWidget(procSel); sv->addWidget(shint);
+    sv->setSpacing(10); sv->setContentsMargins(10, 12, 10, 12);
+    sv->addWidget(logo); sv->addWidget(kpic); sv->addWidget(phead); sv->addWidget(procSel);
+    sv->addStretch(1); sv->addWidget(shint);
 
 grid = new KeyGrid(mainrow);
     grid->setObjectName("grid");
@@ -663,6 +765,9 @@ g_up = nullptr;
 upanel = new UploadPanel(statusbar, &pm, QString(), false);
 uplbl = new QLabel(statusbar); uplbl->setObjectName("uplbl");
     g_up = upanel;
+    upanel->hide();                              // was an unmanaged child drawn on top of the zoom controls
+    sbar->setContentsMargins(6, 2, 6, 2); sbar->setSpacing(8);
+    pathlbl->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     sbar->addWidget(zout); sbar->addWidget(zoomlbl); sbar->addWidget(zin); sbar->addWidget(pathlbl);
     sbar->addWidget(uplbl);
     g_upbtn->connect(g_upbtn, &QToolButton::clicked, [this]{ if (g_up) { g_up->run_now(); uplbl->setText(g_up->status_text()); } });
@@ -794,24 +899,98 @@ holdSpin = new QSpinBox(dlg); holdSpin->setObjectName("holdSpin");
     for (const QString &b : {QStringLiteral("Default browser"), QStringLiteral("Firefox"), QStringLiteral("Chrome"),
                               QStringLiteral("Opera"), QStringLiteral("Edge"), QStringLiteral("Safari")})
         browserPick->addItem(b);
-    dlv->addWidget(dlgTitle); dlv->addWidget(edit); dlv->addWidget(layerW);
-    dlv->addWidget(addbtn); dlv->addWidget(delbtn); dlv->addWidget(renbtn); dlv->addWidget(cpybtn);
-    dlv->addWidget(appearLbl);
-    dlv->addWidget(capFld); dlv->addWidget(foreLbl); dlv->addWidget(forePick); dlv->addWidget(backLbl); dlv->addWidget(backPick);
-    dlv->addWidget(fontBtn); dlv->addWidget(fontSz);
 sampleLbl = new QLabel(dlg); sampleLbl->setObjectName("sampleLbl");
     sampleLbl->setText(QStringLiteral("AaBb CcDd ÄÖÜ äöü ß € 0123"));
-    dlv->addWidget(previewLbl); dlv->addWidget(holdSpin);
-    dlv->addWidget(btfFld); dlv->addWidget(repFld); dlv->addWidget(slwFld);
-    dlv->addWidget(fnNone); dlv->addWidget(fnText); dlv->addWidget(fnApp); dlv->addWidget(fnWeb);
-    dlv->addWidget(appPath); dlv->addWidget(appPars); dlv->addWidget(appShort);
-    dlv->addWidget(webLink); dlv->addWidget(webTo); dlv->addWidget(webPars); dlv->addWidget(browserPick);
-    dlv->addWidget(macroPick);
-    dlv->addWidget(macroSlots);
-    dlv->addWidget(previewBox);
-    dlv->addWidget(sampleLbl);
-    dlv->addWidget(delKeyBtn); dlv->addWidget(cancelBtn); dlv->addWidget(saveBtn); dlv->addWidget(undoBtn);
-    dlv->addWidget(spinl);
+
+    // ---- layout after the original (spec §6): left = layer list + 4 small buttons,
+    //      right = Appearance / Function (one panel per function) / Preview, bottom = Delete key | Undo Cancel Save ----
+    dlg->setWindowTitle(QStringLiteral("POSKEY"));
+    dlg->setMinimumWidth(700);
+    dlg->setStyleSheet(QStringLiteral(
+        "QGroupBox{font-weight:600;border:1px solid #c5cbd3;border-radius:4px;margin-top:14px;padding:12px 8px 8px 8px;}"
+        "QGroupBox::title{subcontrol-origin:margin;left:10px;padding:0 4px;}"
+        "QPushButton#saveBtn{background:#4f7d96;color:white;padding:6px 22px;border-radius:3px;font-weight:600;}"
+        "QPushButton#saveBtn:hover{background:#436b81;}"));
+    dlgTitle->setStyleSheet(QStringLiteral("font-size:13pt;font-weight:600;"));
+    addbtn->setText(QStringLiteral("+"));       addbtn->setToolTip(QStringLiteral("Add layer"));
+    cpybtn->setText(QStringLiteral("Copy"));    cpybtn->setToolTip(QStringLiteral("Copy layer"));
+    renbtn->setText(QStringLiteral("Rename"));  renbtn->setToolTip(QStringLiteral("Rename layer"));
+    delbtn->setText(QStringLiteral("Delete"));  delbtn->setToolTip(QStringLiteral("Delete layer"));
+    delKeyBtn->setText(QStringLiteral("Delete key")); cancelBtn->setText(QStringLiteral("Cancel"));
+    saveBtn->setText(QStringLiteral("Save"));   undoBtn->setText(QStringLiteral("Undo"));
+    foreLbl->setText(QStringLiteral("Text color:")); backLbl->setText(QStringLiteral("Key color:"));
+    capFld->setPlaceholderText(QStringLiteral("Key caption"));
+    edit->setPlaceholderText(QStringLiteral("Text to type, or macros like {Ctrl+c}"));
+    btfFld->setText(QStringLiteral("Bring window to front")); repFld->setText(QStringLiteral("Auto repeat"));
+    slwFld->setText(QStringLiteral("Slow output"));
+    previewLbl->hide();                          // the text box below shows the same text
+    previewBox->setMaximumHeight(90);
+    macroSlots->setMaximumHeight(72);
+    appearLbl->hide(); spinl->hide();           // layer is chosen in the list; the spin box stays only for the scripted gates
+    forePick->setFixedSize(30, 28); backPick->setFixedSize(30, 28); fontBtn->setFixedSize(30, 28);
+
+    QVBoxLayout *leftc = new QVBoxLayout;
+    leftc->addWidget(new QLabel(QStringLiteral("Process layers:"), dlg));
+    layerW->setMinimumWidth(200);
+    leftc->addWidget(layerW, 1);
+    QHBoxLayout *lbtn = new QHBoxLayout;
+    lbtn->addWidget(addbtn); lbtn->addWidget(cpybtn); lbtn->addWidget(renbtn); lbtn->addWidget(delbtn);
+    leftc->addLayout(lbtn);
+
+    QGroupBox *gA = new QGroupBox(QStringLiteral("Appearance"), dlg);
+    QGridLayout *ga = new QGridLayout(gA);
+    ga->addWidget(new QLabel(QStringLiteral("Caption:"), gA), 0, 0); ga->addWidget(capFld, 0, 1, 1, 5);
+    ga->addWidget(backLbl, 1, 0); ga->addWidget(backPick, 1, 1);
+    ga->addWidget(foreLbl, 1, 2); ga->addWidget(forePick, 1, 3);
+    ga->addWidget(new QLabel(QStringLiteral("Font:"), gA), 2, 0); ga->addWidget(fontBtn, 2, 1);
+    ga->addWidget(fontSz, 2, 2, 1, 2); ga->addWidget(sampleLbl, 2, 4, 1, 2);
+    ga->setColumnStretch(5, 1);
+
+    QGroupBox *gF = new QGroupBox(QStringLiteral("Function"), dlg);
+    QVBoxLayout *gfv = new QVBoxLayout(gF);
+    QHBoxLayout *radios = new QHBoxLayout;
+    radios->addWidget(fnNone); radios->addWidget(fnText); radios->addWidget(fnApp); radios->addWidget(fnWeb); radios->addStretch(1);
+    gfv->addLayout(radios);
+    QStackedWidget *fstack = new QStackedWidget(gF);
+    fstack->addWidget(new QWidget(fstack));                                       // 0: do nothing
+    { QWidget *pg = new QWidget(fstack); QFormLayout *f = new QFormLayout(pg);    // 1: text / shortcut
+      f->addRow(QStringLiteral("Text output:"), edit);
+      { QHBoxLayout *mr = new QHBoxLayout; QPushButton *mi = new QPushButton(QStringLiteral("Insert"), pg);
+        mi->setObjectName(QStringLiteral("macroInsert")); mr->addWidget(macroPick, 1); mr->addWidget(mi);
+        QObject::connect(mi, &QPushButton::clicked, dlg, [=]() { edit->insert(QLatin1Char('{') + macroPick->currentText() + QLatin1Char('}')); });
+        f->addRow(QStringLiteral("Add macro:"), mr); }
+      macroSlots->hide();
+      QHBoxLayout *opts = new QHBoxLayout; opts->addWidget(btfFld); opts->addWidget(repFld); opts->addWidget(slwFld); opts->addStretch(1);
+      f->addRow(opts);
+      holdSpin->hide();                       // injection timing is not a per-key setting in the original
+      fstack->addWidget(pg); }
+    { QWidget *pg = new QWidget(fstack); QFormLayout *f = new QFormLayout(pg);    // 2: application
+      f->addRow(QStringLiteral("Application:"), appPath);
+      f->addRow(QStringLiteral("Arguments:"), appPars);
+      f->addRow(QStringLiteral("Shortcut:"), appShort);
+      fstack->addWidget(pg); }
+    { QWidget *pg = new QWidget(fstack); QFormLayout *f = new QFormLayout(pg);    // 3: web page
+      f->addRow(QStringLiteral("URL:"), webLink);
+      f->addRow(QStringLiteral("Parameters:"), webPars);
+      f->addRow(QStringLiteral("Browser:"), browserPick);
+      f->addRow(QStringLiteral("Timeout (s):"), webTo);
+      fstack->addWidget(pg); }
+    gfv->addWidget(fstack);
+    {   auto syncf = [=]() { fstack->setCurrentIndex(fnText->isChecked() ? 1 : fnApp->isChecked() ? 2 : fnWeb->isChecked() ? 3 : 0); };
+        for (QRadioButton *rb : {fnNone, fnText, fnApp, fnWeb}) QObject::connect(rb, &QRadioButton::toggled, dlg, syncf);
+        syncf(); }
+
+    QGroupBox *gP = new QGroupBox(QStringLiteral("Preview: what this rule does"), dlg);
+    QVBoxLayout *gpv = new QVBoxLayout(gP);
+    gpv->addWidget(previewBox);
+
+    QVBoxLayout *rightc = new QVBoxLayout;
+    rightc->addWidget(gA); rightc->addWidget(gF, 1); rightc->addWidget(gP);
+    QHBoxLayout *body = new QHBoxLayout;
+    body->addLayout(leftc, 0); body->addLayout(rightc, 1);
+    QHBoxLayout *bot = new QHBoxLayout;
+    bot->addWidget(delKeyBtn); bot->addStretch(1); bot->addWidget(undoBtn); bot->addWidget(cancelBtn); bot->addWidget(saveBtn);
+    dlv->addWidget(dlgTitle); dlv->addLayout(body, 1); dlv->addLayout(bot);
 
     // ---- Restore dialog: timestamped backups (vendor Restore folder list) ----
 rdlg = new QDialog(&win);
@@ -851,6 +1030,7 @@ pk_cur = -1;
 
 
     dlg_refresh = [&](int pk) {
+        g_in_load = true;
         int cur = 0;
         for (const Map &mm : pm.maps) if (mm.poskey == pk) cur = mm.layers.size();
         dlgTitle->setText(QStringLiteral("POSKEY %1 - layers (%2):").arg(pk).arg(cur));
@@ -877,7 +1057,60 @@ pk_cur = -1;
         }
         if (alwaysSel) { renbtn->hide(); delbtn->hide(); }
         else { renbtn->show(); delbtn->show(); }
-        dlg->setGeometry(QRect(6, 6, qMin(460, win.width() - 12), qMin(560, win.height() - 12)));
+        {   // ---- show the stored values of the selected layer (was missing: the dialog opened blank) ----
+            const Map *mp = nullptr;
+            for (const Map &mm : pm.maps) if (mm.poskey == pk) { mp = &mm; break; }
+            const int idx = qMax(0, spinl->value() - 1);
+            const Layer *ly = (mp && idx < mp->layers.size()) ? &mp->layers[idx] : nullptr;
+            const QString ty = ly ? ly->type : QString();
+            QWidget *quiet[] = { edit, capFld, appPath, appPars, appShort, webLink, webPars, webTo,
+                                 btfFld, repFld, slwFld, layerW, browserPick, holdSpin };
+            for (QWidget *w : quiet) w->blockSignals(true);   // loading must not trigger the "apply" handlers
+            capFld->setText(mp ? mp->print_text : QString());
+            edit->setText(ly && ty == QLatin1String("TEXT") ? ly->value : QString());
+            {   const QString v = (ly && ty == QLatin1String("APPLICATION")) ? ly->value : QString();
+                const int k = v.indexOf(QStringLiteral("::"));
+                appPath->setText(k >= 0 ? v.left(k) : v);
+                appPars->setText(k >= 0 ? v.mid(k + 2) : QString());
+                appShort->clear(); }
+            webLink->setText(ly && ty == QLatin1String("WEBSITE") ? ly->value : QString());
+            btfFld->setChecked(ly && ly->btf == QLatin1String("true"));
+            repFld->setChecked(ly && ly->rep == QLatin1String("true"));
+            slwFld->setChecked(ly && ly->slow == QLatin1String("true"));
+            if (idx < layerW->count()) layerW->setCurrentRow(idx);
+            for (QWidget *w : quiet) w->blockSignals(false);
+            // radios are not blocked: their toggled() only switches the panel; the type handlers listen to clicked()
+            fnText->setChecked(ly && ty == QLatin1String("TEXT"));
+            fnApp->setChecked(ly && ty == QLatin1String("APPLICATION"));
+            fnWeb->setChecked(ly && ty == QLatin1String("WEBSITE"));
+            fnNone->setChecked(!(ly && (ty == QLatin1String("TEXT") || ty == QLatin1String("APPLICATION") || ty == QLatin1String("WEBSITE"))));
+            {   // color swatches show the real colors; the sample label shows font + colors
+                auto sw = [&](QAbstractButton *b, int v, const QColor &d) {
+                    QPixmap px(22, 16); px.fill(argb_color(v, d));
+                    QPainter pp(&px); pp.setPen(QColor(0, 0, 0, 150)); pp.drawRect(0, 0, 21, 15); pp.end();
+                    b->setIcon(QIcon(px)); b->setIconSize(QSize(22, 16)); };
+                sw(backPick, mp ? mp->back : -2, QColor(255, 255, 255));
+                sw(forePick, mp ? mp->fore : -2, QColor(0, 0, 0));
+                QString fam; int pt = 0;
+                if (mp) { const int comma = mp->fontdesc.indexOf(QStringLiteral(", "));
+                          if (comma > 0) { fam = mp->fontdesc.left(comma);
+                              QString sz = mp->fontdesc.mid(comma + 2); pt = sz.remove(QStringLiteral("pt")).trimmed().toInt(); } }
+                if (pt >= fontSz->minimum() && pt <= fontSz->maximum()) { fontSz->blockSignals(true); fontSz->setValue(pt); fontSz->blockSignals(false); }
+                QString css;
+                if (!fam.isEmpty() && pt > 0) css = QStringLiteral("font-family: \"%1\"; font-size: %2px;").arg(fam).arg(pt);
+                if (mp && mp->fore != -1 && mp->fore != -2) css += QStringLiteral(" color: %1;").arg(argb_color(mp->fore, Qt::black).name());
+                if (mp && mp->back != -1 && mp->back != -2) css += QStringLiteral(" background-color: %1;").arg(argb_color(mp->back, Qt::white).name());
+                const QString full = css.isEmpty() ? QString() : QStringLiteral("QLabel#sampleLbl{") + css + "}";
+                g_swatch_css = full; sampleLbl->setStyleSheet(full);
+            }
+            pk_cur = pk;                                       // f_prev() works on the key being loaded
+            if (f_prev) f_prev();
+            renbtn->setVisible(ly && !ly->dependency.isEmpty());   // "Always" cannot be renamed or deleted
+            delbtn->setVisible(ly && !ly->dependency.isEmpty());
+        }
+        g_in_load = false;
+        dlg->resize(qMin(780, win.width() - 12), qMin(600, win.height() - 12));
+        dlg->move(win.geometry().center() - dlg->rect().center());
         dlg->show();
     };
     open_dialog = [&](int pk) {
@@ -919,7 +1152,7 @@ g_pick_fore = true;
     f_pick_open = [&](bool isFore) {
         g_pick_fore = isFore;
         int col = 0; for (const Map &mm : pm.maps) if (mm.poskey == pk_cur) { col = isFore ? mm.fore : mm.back; break; }
-        cpick->setCurrentColor(col == -1 ? QColor(0, 0, 0) : QColor::fromRgb(int(quint8(col >> 24)), int(quint8(col >> 16)), int(quint8(col >> 8)), int(quint8(col))));
+        cpick->setCurrentColor(argb_color(col, isFore ? QColor(0, 0, 0) : QColor(255, 255, 255)));
         cpick->show();
     };
     f_pick_ok = [&]() { const int v = (int)cpick->currentColor().rgba();
@@ -959,13 +1192,47 @@ g_pick_fore = true;
               fg = mm.fore; bg = mm.back; break; }
           QString css;
           if (!fam.isEmpty() && pt > 0) css = QStringLiteral("font-family: \"%1\"; font-size: %2px;").arg(fam).arg(pt);
-          if (fg != -1) { const QColor c = QColor::fromRgb((fg >> 24) & 0xff, (fg >> 16) & 0xff, (fg >> 8) & 0xff);
+          if (fg != -1 && fg != -2) { const QColor c = argb_color(fg, Qt::black);
               css += QStringLiteral(" color: %1;").arg(c.name()); }
-          if (bg != -1) { const QColor c = QColor::fromRgb((bg >> 24) & 0xff, (bg >> 16) & 0xff, (bg >> 8) & 0xff);
+          if (bg != -1 && bg != -2) { const QColor c = argb_color(bg, Qt::white);
               css += QStringLiteral(" background-color: %1;").arg(c.name()); }
           const QString full = css.isEmpty() ? QString() : QStringLiteral("QLabel#sampleLbl{") + css + "}";
           g_swatch_css = full;
           sampleLbl->setStyleSheet(full);
+        }
+    };
+    f_dlg_apply = [&]() {
+        if (pk_cur < 0) return;
+        for (Map &mm : pm.maps) if (mm.poskey == pk_cur) {
+            if (capFld->text() != mm.print_text) mm.print_text = capFld->text();
+            const int idx = qMax(0, spinl->value() - 1);
+            if (idx < mm.layers.size()) {
+                Layer &l = mm.layers[idx];
+                if (l.type == QLatin1String("TEXT")) l.value = edit->text();
+                else if (l.type == QLatin1String("APPLICATION") && !appPath->text().isEmpty())
+                    l.value = appPath->text() + (appPars->text().isEmpty() ? QString() : QStringLiteral("::") + appPars->text());
+                else if (l.type == QLatin1String("WEBSITE") && !webLink->text().isEmpty()) l.value = webLink->text();
+                l.btf  = btfFld->isChecked() ? QStringLiteral("true") : QStringLiteral("false");
+                l.rep  = repFld->isChecked() ? QStringLiteral("true") : QStringLiteral("false");
+                l.slow = slwFld->isChecked() ? QStringLiteral("true") : QStringLiteral("false");
+            }
+            break;
+        }
+    };
+    f_prev = [&]() {
+        if (pk_cur < 0) return;
+        for (const Map &mm : pm.maps) if (mm.poskey == pk_cur) {
+            Map t = mm;
+            const int i = qMax(0, spinl->value() - 1);
+            if (i < t.layers.size()) {
+                Layer &l = t.layers[i];
+                if (l.type == QLatin1String("TEXT")) l.value = edit->text();
+                else if (l.type == QLatin1String("APPLICATION") && !appPath->text().isEmpty())
+                    l.value = appPath->text() + (appPars->text().isEmpty() ? QString() : QStringLiteral("::") + appPars->text());
+                else if (l.type == QLatin1String("WEBSITE") && !webLink->text().isEmpty()) l.value = webLink->text();
+            }
+            previewBox->setPlainText(pktm::preview_map(t, i + 1));
+            break;
         }
     };
     f_flags = [&]() { const int i = (g_row_hint >= 0 ? g_row_hint : layerW->currentRow());
@@ -1029,7 +1296,23 @@ g_pick_fore = true;
         for (Map &mm : pm.maps) if (mm.poskey == pk_cur) { mm.layers << nl; break; }
         dlg_refresh(pk_cur); };
     addbtn->connect(addbtn, &QToolButton::clicked, [&]() { f_addlayer(); });
-    renbtn->connect(renbtn, &QToolButton::clicked, [&]() { f_rename(); });
+    for (QLineEdit *le : {edit, appPath, appPars, webLink})
+        QObject::connect(le, &QLineEdit::textChanged, dlg, [&](const QString &) { if (!g_in_load) f_prev(); });
+    layerW->connect(layerW, &QListWidget::currentRowChanged, [&](int r) {
+        if (!g_in_load && r >= 0 && pk_cur >= 0 && r + 1 != spinl->value()) { spinl->setValue(r + 1); dlg_refresh(pk_cur); }
+    });
+    renbtn->connect(renbtn, &QToolButton::clicked, [&]() {      // renames the process of the selected layer (not its text)
+        const int i = layerW->currentRow();
+        if (pk_cur < 0 || i < 0) return;
+        for (Map &mm : pm.maps) if (mm.poskey == pk_cur && i < mm.layers.size()) {
+            bool ok = false;
+            const QString nn = QInputDialog::getText(dlg, QStringLiteral("Rename process"),
+                QStringLiteral("Process (or process:window title):"), QLineEdit::Normal, mm.layers[i].dependency, &ok);
+            if (ok) mm.layers[i].dependency = nn.trimmed();
+            break;
+        }
+        dlg_refresh(pk_cur);
+    });
     delbtn->connect(delbtn, &QToolButton::clicked, [&]() { f_delete(); });
     cpybtn->connect(cpybtn, &QToolButton::clicked, [&]() { f_copy(); });
     fnNone->connect(fnNone, &QRadioButton::clicked, [&]() { f_settype(QStringLiteral("NOTHING")); });
@@ -1288,7 +1571,8 @@ g_pick_fore = true;
         QFile p2(stem + QStringLiteral(".geom.pdf"));
         if (p2.open(QIODevice::WriteOnly)) { p2.write(pdfx::make_label_pdf_geom(rows, rt, texts, fonts)); p2.close(); }
         QFile p3(stem + QStringLiteral(".cut.pdf"));
-        if (p3.open(QIODevice::WriteOnly)) { p3.write(pdfx::make_cut_sheet(texts, fonts)); p3.close(); }
+        const QByteArray cutpdf = pdfx::make_cut_sheet(texts, fonts);
+        if (cutpdf.startsWith("%PDF") && p3.open(QIODevice::WriteOnly)) { p3.write(cutpdf); p3.close(); }
     };
     if (fmenus[1]) {
         mk_item(fmenus[1], QStringLiteral("Undo"), [&]{ f_undo2(); });
@@ -1312,8 +1596,8 @@ g_pick_fore = true;
     g_ribclose->connect(g_ribclose, &QToolButton::clicked, [&]{ f_closefile(); });
     g_ribexit->connect(g_ribexit, &QToolButton::clicked, [&]{ f_closefile(); app->exit(0); });
     delKeyBtn->connect(delKeyBtn, &QPushButton::clicked, [&]() { f_delkey(); });
-    cancelBtn->connect(cancelBtn, &QPushButton::clicked, [&]() { f_cancel(); });
-    saveBtn->connect(saveBtn, &QPushButton::clicked, [&]() { f_save(); });
+    cancelBtn->connect(cancelBtn, &QPushButton::clicked, [&]() { pm.maps = g_snap; dlg->hide(); grid->update(); });
+    saveBtn->connect(saveBtn, &QPushButton::clicked, [&]() { f_dlg_apply(); f_save(); dlg->hide(); grid->update(); });
 
     f_settings = [&]() {
         st.datefmt = dateCombo->currentText();
@@ -1361,7 +1645,14 @@ g_pick_fore = true;
       {"about",&g_ribabout,4,"menu:About"} };
     for (const PR &pr : prs) {
         QAction *aa = find_action(pr.tab, QString::fromLatin1(pr.act));
-        if (aa && *pr.tb) { (*pr.tb)->setDefaultAction(aa); ++paired; }
+        if (aa && *pr.tb) {
+            QToolButton *tbn = *pr.tb;
+            const QIcon ic = tbn->icon(); const QString tx = tbn->text();
+            if (aa->icon().isNull()) aa->setIcon(ic);          // the menu entry gets the icon too
+            tbn->setDefaultAction(aa);                          // this copies the action's text/icon onto the button ...
+            tbn->setText(tx);                                   // ... so keep the short ribbon caption
+            tbn->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+            ++paired; }
         else std::printf("pair MISS %s (%s)\n", pr.nm, pr.act);
     }
 
@@ -1421,7 +1712,14 @@ g_pick_fore = true;
         for (const Sh &sh : shs) {
             win.resize(sh.w, sh.h);
             setmin();
+            if (const char *tn = getenv("PKT_SHOT_TAB"))      // screenshots of the other ribbon tabs: PKT_SHOT_TAB=1..5
+                if (auto *tb = win.findChild<QToolButton *>(QStringLiteral("tabBtn%1").arg(QString::fromLatin1(tn)))) tb->click();
             if (getenv("PKT_SHOW_SETTINGS")) { setdlg->setGeometry(QRect(6, 6, qMin(420, sh.w - 12), 320)); setdlg->show(); }
+            if (const char *dk = getenv("PKT_SHOT_DIALOG")) {   // PKT_SHOT_DIALOG=<poskey>: also render the key dialog
+                dlg_refresh(atoi(dk)); if (layerW->count()) layerW->setCurrentRow(0); QCoreApplication::processEvents();
+                if (dlg->grab().save(QStringLiteral("/tmp/pkt_dialog_%1.png").arg(sh.w))) std::printf("dialog shot ok\n");
+                dlg->hide();
+            }
             const QPixmap img = win.grab();
             if (!img.isNull() && img.save(sh.f)) std::printf("shot ok %s\n", sh.f);
         }
@@ -1764,6 +2062,7 @@ g_pick_fore = true;
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
+    apply_light_theme(app);
     for (int i = 1; i < argc; ++i)
         if (QString(argv[i]) == "--legacy-gui") {
             std::printf("legacy GUI deleted; the clean shell IS the app\n");
