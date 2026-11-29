@@ -366,6 +366,10 @@ struct GuiApp {
     QToolButton * g_ribmoddel = nullptr;
     QToolButton * g_ribset = nullptr;
     QToolButton * g_ribabout = nullptr;
+    QMenu *procPopup = nullptr;
+    QToolButton *procBtn = nullptr;
+    QString g_proc_choice;
+    std::function<void()> build_proc_popup;
     std::function<void()> g_openSettingsTab;
     QString undoDir;
     int g_undo_seq = 0;
@@ -719,10 +723,13 @@ shint = new QLabel(QString::fromUtf8("Double-click a key to edit it."), sidebar)
     shint->setWordWrap(true);
 phead = new QLabel(QString::fromUtf8("Process:"), sidebar); phead->setObjectName("phead");
 procSel = new QComboBox(sidebar); procSel->setObjectName("procSel");
+procBtn = new QToolButton(sidebar); procBtn->setObjectName("procBtn");
+procBtn->setText(QStringLiteral("Processes")); procBtn->setToolTip(QStringLiteral("Open process popup"));
+procBtn->setIcon(mkicon("list"));
     procSel->addItem(QStringLiteral("Always"));
     for (const QString &pn : procs_of(pm)) procSel->addItem(pn);
     sv->setSpacing(10); sv->setContentsMargins(10, 12, 10, 12);
-    sv->addWidget(logo); sv->addWidget(kpic); sv->addWidget(phead); sv->addWidget(procSel);
+    sv->addWidget(logo); sv->addWidget(kpic); sv->addWidget(phead); sv->addWidget(procSel); sv->addWidget(procBtn);
     sv->addStretch(1); sv->addWidget(shint);
 
 grid = new KeyGrid(mainrow);
@@ -1634,6 +1641,40 @@ g_pick_fore = true;
                     .arg(pathlbl->text().contains("daemon: connected") ? QStringLiteral("connected") : QStringLiteral("off")));
         });
     }
+    build_proc_popup = [this]() {
+        delete procPopup;   // dtor drops old actions + submenus
+        procPopup = new QMenu(&win);
+        procPopup->setObjectName("procPopup");
+        QHash<QString, QStringList> byProc;
+        for (const auto &wp : pktm::list_windows(20)) {
+            QString pname; QFile cf(QStringLiteral("/proc/%1/comm").arg(wp.second));
+            if (cf.open(QIODevice::ReadOnly)) { pname = cf.readAll().trimmed(); cf.close(); }
+            if (pname.isEmpty()) pname = QStringLiteral("window");
+            byProc[pname].append(wp.first.isEmpty() ? QStringLiteral("(no title)") : wp.first);
+        }
+        for (auto it = byProc.cbegin(); it != byProc.cend(); ++it) {
+            QAction *pa = new QAction(it.key(), procPopup);
+            pa->setObjectName(QStringLiteral("proc:%1").arg(it.key()));
+            const QString pk = it.key();
+            pa->connect(pa, &QAction::triggered, [this, pk](bool){ g_proc_choice = pk; grid->curproc = pk; grid->update(); });
+            QMenu *sub = new QMenu(procPopup);
+            for (const QString &t : it.value()) {
+                QAction *sa = new QAction(t, sub);
+                sa->setObjectName(QStringLiteral("title:%1").arg(pk + QLatin1Char('/') + t));
+                const QString full = pk + QLatin1Char(':') + t;
+                if (!sa->connect(sa, &QAction::triggered, [this, full](bool){ g_proc_choice = full; grid->curproc = full; grid->update(); })) std::printf("CONNECT FAIL popup %s\n", full.toUtf8().constData());
+                sub->addAction(sa);
+            }
+            pa->setMenu(sub);
+            procPopup->addAction(pa);
+        }
+    };
+    if (procBtn) procBtn->connect(procBtn, &QToolButton::clicked, [this]() {
+        build_proc_popup();
+        { QPoint pp = procBtn->geometry().bottomLeft();
+          for (QWidget *w = sidebar; w && w != &win; w = w->parentWidget()) pp += w->pos();
+          procPopup->popup(pp); }
+    });
     find_action = [this](int tab, const QString &obj) -> QAction * {
         if (!fmenus[tab]) return nullptr;
         for (QObject *ch : fmenus[tab]->children()) {
@@ -1983,6 +2024,34 @@ g_pick_fore = true;
               if (!g_up->status_text().contains("upload", Qt::CaseInsensitive)) { std::printf("clicktest FAIL: upload text missing\n"); ++gfail; }
             }
             f_winprobe();
+            build_proc_popup();
+            { int procs = 0, titles = 0;
+              for (QObject *ch : procPopup->children()) {
+                  QAction *pa = qobject_cast<QAction *>(ch);
+                  if (!pa) continue;
+                  ++procs;
+                  if (QMenu *sub = pa->menu()) titles += sub->children().size();
+              }
+              if (procs < 1 || titles < 1) { std::printf("clicktest FAIL: process popup empty (%d/%d)\n", procs, titles); ++gfail; }
+              for (QObject *ch : procPopup->children()) {
+                  QAction *pa = qobject_cast<QAction *>(ch);
+                  if (pa && procs >= 1) { pa->trigger();
+                       if (!g_proc_choice.isEmpty()) break; }
+              }
+              for (QObject *ch : procPopup->children()) {
+                  QMenu *sub = qobject_cast<QMenu *>(ch);
+                  if (!sub) continue;
+                  for (QObject *s2 : sub->children()) {
+                      QAction *sa2 = qobject_cast<QAction *>(s2);
+                      if (sa2) sa2->trigger();
+                  }
+                  std::printf("popup choice now: %s\n", g_proc_choice.toUtf8().constData());
+                  if (!g_proc_choice.contains(QLatin1Char(':')) || !grid->curproc.contains(QLatin1Char(':')))
+                      { std::printf("clicktest FAIL: popup title not applied\n"); ++gfail; }
+                  else { std::printf("popup title applied ok\n"); }
+                  procPopup->hide();
+                  break;
+              } }
             if (winW->count() < 1) { std::printf("clicktest FAIL: window list empty\n"); ++gfail; }
             {   // process selection recolors tiles
                 if (procSel->count() < 2) { std::printf("clicktest FAIL: no processes to select\n"); ++gfail; }
