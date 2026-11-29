@@ -35,6 +35,7 @@
 #include <QStyleHints>
 #include <QMessageBox>
 #include <QtTest/qtestmouse.h>
+#include <QtTest/qtestkeyboard.h>
 #include <QFontDialog>
 #include <QFontComboBox>
 #include <QMouseEvent>
@@ -382,6 +383,7 @@ struct GuiApp {
     QString g_proc_choice;
     std::function<void()> build_proc_popup;
     std::function<void()> f_newwizard;
+    std::function<QString(const QString &, const QString &, const QStringList &, int)> g_ask;
     std::function<void()> g_openSettingsTab;
     QString undoDir;
     int g_undo_seq = 0;
@@ -1574,24 +1576,29 @@ g_pick_fore = true;
         save_recent();
     };
     f_newfile = [&]() { pm = Pmap(); g_geom.clear(); g_snap.clear(); g_labels.clear(); grid->relayout(); };    f_newwizard = [&]() {   // vendor 3-step wizard: name -> process -> confirm
-        bool ok = false;
-        const QString name = QInputDialog::getText(&win, QStringLiteral("New file"),
-            QStringLiteral("Name of the new mapping file:"), QLineEdit::Normal,
-            QStringLiteral("new.pmap"), &ok);
-        if (!ok || name.trimmed().isEmpty()) return;
+        auto ask = [&](const QString &title, const QString &label, const QStringList &choices, int def) -> QString {
+            if (g_ask) return g_ask(title, label, choices, def);
+            bool ok = false;
+            if (choices.isEmpty()) {
+                const QString v = QInputDialog::getText(&win, title, label, QLineEdit::Normal, QString(), &ok);
+                return ok ? v : QString();
+            }
+            const QString v = QInputDialog::getItem(&win, title, label, choices, def, true, &ok);
+            return ok ? v : QString();
+        };
+        const QString name = ask(QStringLiteral("New file"), QStringLiteral("Name of the new mapping file:"), {}, 0);
+        if (name.trimmed().isEmpty()) return;
         QStringList procs{ QStringLiteral("Always") };
         for (const auto &wp : pktm::list_windows(20)) {
             QString pname; QFile cf(QStringLiteral("/proc/%1/comm").arg(wp.second));
             if (cf.open(QIODevice::ReadOnly)) { pname = cf.readAll().trimmed(); cf.close(); }
             if (!pname.isEmpty() && !procs.contains(pname)) procs << pname;
         }
-        QString proc = QInputDialog::getItem(&win, QStringLiteral("New file"),
-            QStringLiteral("Which process do the rules belong to?"), procs, 0, true, &ok);
-        if (!ok) return;
-        QString done = QInputDialog::getItem(&win, QStringLiteral("New file"),
-            QStringLiteral("Create the new empty file now?"),
-            { QStringLiteral("Create"), QStringLiteral("Cancel") }, 0, true, &ok);
-        if (!ok || done != QStringLiteral("Create")) return;
+        const QString proc = ask(QStringLiteral("New file"), QStringLiteral("Which process do the rules belong to?"), procs, 0);
+        if (proc.isEmpty()) return;
+        const QString done = ask(QStringLiteral("New file"), QStringLiteral("Create the new empty file now?"),
+            { QStringLiteral("Create"), QStringLiteral("Cancel") }, 0);
+        if (done != QStringLiteral("Create")) return;
         f_newfile();
         path = (name.contains(QLatin1Char('/')) ? name : QDir(QDir::homePath()).filePath(QStringLiteral(".local/share/pkteditor")) + QLatin1Char('/') + name);
         g_recent.prepend(path);
@@ -2222,6 +2229,18 @@ g_pick_fore = true;
             // NOTE: QStyleHints::colorScheme() getter returns the PLATFORM value also after setColorScheme in this fork (probed) —
             //       the setter affects native-control rendering only, so no runtime assert here; API call is compile-proven.
             if (paired != 11) { std::printf("clicktest FAIL: ribbon actions not paired (%d/11)\n", paired); ++gfail; }
+            {   // 3-step New-file wizard end-to-end: seam the ask-widgets so the gate answers without a popup
+              g_ask = [](const QString &title, const QString &label, const QStringList &choices, int def) -> QString {
+                  if (choices.isEmpty()) return QStringLiteral("wizard-test.pmap");
+                  return choices.value(def);
+              };
+              f_newwizard();
+              g_ask = nullptr;   // restore: real UI asks via QInputDialog
+              if (!path.endsWith(QStringLiteral("wizard-test.pmap"))) { std::printf("clicktest FAIL: wizard name not applied\n"); ++gfail; }
+              if (g_recent.isEmpty() || g_recent[0] != path) { std::printf("clicktest FAIL: wizard recent not pushed\n"); ++gfail; }
+              if (!pathlbl->text().contains(QStringLiteral("rules for"))) { std::printf("clicktest FAIL: wizard status missing process\n"); ++gfail; }
+              if (!pm.maps.isEmpty()) { std::printf("clicktest FAIL: wizard model not empty\n"); ++gfail; }
+            }
             std::printf("dlg gate done\n");
         }
     }
