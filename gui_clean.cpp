@@ -50,6 +50,7 @@
 #include <QPoint>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QFileInfo>
 #include <QRect>
 #include <QSet>
 #include <QSize>
@@ -242,6 +243,14 @@ public:
             pt.setPen(QColor(0x3c, 0x3f, 0x45));
             pt.drawRoundedRect(c.rc, 2, 2);
             if (g_pressed.contains(c.poskey)) { pt.setBrush(QColor(0,0,0,0)); pt.setPen(QPen(QColor(0xc0,0x20,0x20), 2)); pt.drawRoundedRect(QRect(c.rc.x() + 3, c.rc.y() + 3, c.rc.width() - 6, c.rc.height() - 6), 2, 2); }
+            if (mm && !mm->icon.isEmpty() && QFileInfo::exists(mm->icon)) {   // vendor: image on the tile (143x143 native)
+                QImage im(mm->icon);
+                if (!im.isNull()) {
+                    const int side = qMin(c.rc.width(), c.rc.height()) - 4;
+                    pt.drawImage(QRect(c.rc.x() + (c.rc.width() - side) / 2, c.rc.y() + (c.rc.height() - side) / 2, side, side), im);
+                    continue;
+                }
+            }
             const QString lab = g_labels.value(c.poskey);
             if (lab.isEmpty()) continue;
             const Fit f = fit_label(lab, c.rc.width(), c.rc.height(), 12.0);
@@ -455,6 +464,8 @@ struct GuiApp {
     QLabel *backLbl = nullptr;
     QToolButton *fontBtn = nullptr;
     QSpinBox *fontSz = nullptr;
+    QRadioButton *capRdo = nullptr;
+    QRadioButton *imgRdo = nullptr;
     QRadioButton *fnNone = nullptr;
     QRadioButton *fnText = nullptr;
     QRadioButton *fnApp = nullptr;
@@ -954,7 +965,10 @@ sampleLbl = new QLabel(dlg); sampleLbl->setObjectName("sampleLbl");
     ga->addWidget(new QLabel(QStringLiteral("Caption:"), gA), 0, 0); ga->addWidget(capFld, 0, 1, 1, 5);
     ga->addWidget(backLbl, 1, 0); ga->addWidget(backPick, 1, 1);
     ga->addWidget(foreLbl, 1, 2); ga->addWidget(forePick, 1, 3);
-    ga->addWidget(new QLabel(QStringLiteral("Font:"), gA), 2, 0); ga->addWidget(fontBtn, 2, 1);
+    capRdo = new QRadioButton(gA); capRdo->setObjectName("capRdo"); capRdo->setText(QStringLiteral("Caption"));
+    imgRdo = new QRadioButton(gA); imgRdo->setObjectName("imgRdo"); imgRdo->setText(QStringLiteral("Image (143x143)"));
+    ga->addWidget(capRdo, 3, 0); ga->addWidget(imgRdo, 3, 1);
+    ga->addWidget(new QLabel(QStringLiteral("Font:"), gA), 4, 0); ga->addWidget(fontBtn, 4, 1);
     ga->addWidget(fontSz, 2, 2, 1, 2); ga->addWidget(sampleLbl, 2, 4, 1, 2);
     ga->setColumnStretch(5, 1);
 
@@ -1096,6 +1110,8 @@ pk_cur = -1;
             fnApp->setChecked(ly && ty == QLatin1String("APPLICATION"));
             fnWeb->setChecked(ly && ty == QLatin1String("WEBSITE"));
             fnNone->setChecked(!(ly && (ty == QLatin1String("TEXT") || ty == QLatin1String("APPLICATION") || ty == QLatin1String("WEBSITE"))));
+            imgRdo->setChecked(mp && !mp->icon.isEmpty());
+            capRdo->setChecked(!(mp && !mp->icon.isEmpty()));
             {   // color swatches show the real colors; the sample label shows font + colors
                 auto sw = [&](QAbstractButton *b, int v, const QColor &d) {
                     QPixmap px(22, 16); px.fill(argb_color(v, d));
@@ -1247,6 +1263,20 @@ g_pick_fore = true;
             break;
         }
     };
+    imgRdo->connect(imgRdo, &QRadioButton::clicked, [&]() {
+        if (pk_cur < 0) return;
+        bool ok = false;
+        const QString f = QInputDialog::getText(dlg, QStringLiteral("Image on key"),
+            QStringLiteral("Image file (png/jpg):"), QLineEdit::Normal, QString(), &ok);
+        if (!ok || f.trimmed().isEmpty()) return;
+        for (Map &mm : pm.maps) if (mm.poskey == pk_cur) { mm.icon = f.trimmed(); break; }
+        grid->update();
+    });
+    capRdo->connect(capRdo, &QRadioButton::clicked, [&]() {
+        if (pk_cur < 0) return;
+        for (Map &mm : pm.maps) if (mm.poskey == pk_cur) { mm.icon.clear(); break; }
+        grid->update();
+    });
     f_flags = [&]() { const int i = (g_row_hint >= 0 ? g_row_hint : layerW->currentRow());
         if (pk_cur >= 0 && i >= 0) for (Map &mm : pm.maps) if (mm.poskey == pk_cur && i < mm.layers.size()) {
             mm.layers[i].btf  = btfFld->isChecked() ? QStringLiteral("true") : QStringLiteral("false");
@@ -1357,7 +1387,6 @@ g_pick_fore = true;
             QFile::remove(undoDir + QLatin1Char('/') + QString::fromStdString(names.front()));
     };
     f_save = [&]() {
-        f_backup();
         QFile rf(path);
         if (!rf.open(QIODevice::ReadOnly)) {   // new/unreadable target: serialize + atomic
             const QString werr = write_atomic(path, serialize_pmap(pm).toUtf8());
@@ -1365,7 +1394,7 @@ g_pick_fore = true;
             return;
         }
         const QByteArray raw = rf.readAll(); rf.close();
-        if (!path.isEmpty() && !g_last_backup.isEmpty() && !raw.isEmpty()) {
+        if (!path.isEmpty() && !raw.isEmpty()) {
             DomDoc d;
             if (!dom_parse(raw, d)) {         // foreign dialect: block overwrite
                 std::printf("SAVE BLOCKED: file not in supported pmap dialect\n");
@@ -1378,7 +1407,23 @@ g_pick_fore = true;
             QString derr;
             const QByteArray out = dom_apply_model(d, pm, derr);
             if (!derr.isEmpty()) { std::printf("%s\n", derr.toUtf8().constData()); return; }
-            if (out == raw) return;           // nothing changed
+            if (out == raw) return;           // nothing changed: no backup, no snap
+            {   // backup only for real changes: undo stack and undo dir stay in sync
+                g_last_backup.clear();
+                std::error_code ec;
+                std::filesystem::create_directories(std::filesystem::path(undoDir.toStdString()), ec);
+                const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss-zzz"));
+                const QString bakk = undoDir + QLatin1Char('/') + stamp + QStringLiteral(".pmap");
+                const QString berr = write_atomic(bakk, raw);
+                if (!berr.isEmpty()) { std::printf("dlg FAIL: undo backup broken: %s\n", berr.toUtf8().constData()); return; }
+                g_last_backup = bakk;
+                std::vector<std::string> names;
+                for (const auto &e : std::filesystem::directory_iterator(std::filesystem::path(undoDir.toStdString()), ec))
+                    if (e.path().filename().string().size() >= 18) names.push_back(e.path().filename().string());
+                std::sort(names.begin(), names.end());
+                while (names.size() > 30)
+                    QFile::remove(undoDir + QLatin1Char('/') + QString::fromStdString(names.front()));
+            }
             const QString werr = write_atomic(path, out);
             if (!werr.isEmpty()) { std::printf("dlg FAIL: save %s: %s\n", path.toUtf8().constData(), werr.toUtf8().constData()); return; }
             QFile vf(path);
@@ -1910,6 +1955,18 @@ g_pick_fore = true;
                   if (cnt2("<Key>") != keysBefore || cnt2("<MSR>") != msrBefore || cnt2("<OCR>") != ocrBefore) {
                       std::printf("clicktest FAIL: lossless markers changed (unmodeled tags lost)\n"); ++gfail; } }
                 f_save();
+                {   // icon roundtrip: model icon -> dom write -> dom_view reads it back
+                  if (!pm.maps.isEmpty()) {
+                      pm.maps[0].icon = QStringLiteral("/tmp/pkt_clean_1920.png");
+                      f_save();
+                      QFile vf2(path); const QByteArray rb = vf2.open(QIODevice::ReadOnly) ? vf2.readAll() : QByteArray(); vf2.close();
+                      DomDoc dd;
+                      const bool okd = dom_parse(rb, dd);
+                      const Pmap bk2 = okd ? dom_view(dd) : Pmap{};
+                      bool found = false;
+                      for (const Map &mm : bk2.maps) if (mm.poskey == pm.maps[0].poskey && mm.icon == pm.maps[0].icon) found = true;
+                      if (!found) { std::printf("clicktest FAIL: icon not saved\n"); ++gfail; }
+                  } }
                 { QFile vf(path);
                   if (!vf.open(QIODevice::ReadOnly)) { std::printf("clicktest FAIL: saved file unreadable\n"); ++gfail; }
                   else { const Pmap bk = parse_pmap(vf.readAll()); vf.close();
@@ -1991,7 +2048,7 @@ g_pick_fore = true;
                     QFile vf2(path);
                     if (!vf2.open(QIODevice::ReadOnly)) { std::printf("clicktest FAIL: undo file unreadable\n"); ++gfail; }
                     else { const QByteArray now = vf2.readAll(); vf2.close();
-                           if (now != want) { std::printf("clicktest FAIL: undo content mismatch\n"); ++gfail; } }
+                           if (now != want) { std::printf("clicktest FAIL: undo content mismatch want=%d now=%d\n", (int)want.size(), (int)now.size()); ++gfail; } }
                 }
                 }
             }

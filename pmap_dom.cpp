@@ -266,6 +266,10 @@ Pmap dom_view(const DomDoc &d)
         Map m;
         if (const int pk = dom_find_child(d, me, QStringLiteral("POSKey")); pk >= 0)
             m.poskey = unhex_cp1252(dom_text(d, pk)).toInt();
+        if (const int ic = dom_find_child(d, me, QStringLiteral("Icon")); ic >= 0) {
+            const QString it = dom_text(d, ic);
+            if (!it.trimmed().isEmpty()) m.icon = unhex_cp1252(it);
+        }
         for (int le : dom_find_all(d, me, QStringLiteral("LAYER"))) {
             Layer la;
             if (const int te = dom_find_child(d, le, QStringLiteral("Type")); te >= 0)
@@ -352,6 +356,20 @@ static QByteArray dom_apply_model_impl(DomDoc &d, const Pmap &pm, QString &err)
             }
         }
         // POSKey text style untouched on reuse; layers:
+        {   // <Icon>: write when the model icon differs from the file's
+            QString viewIcon;
+            for (int i = 0; i < view.maps.size(); ++i)
+                if (view.maps[i].poskey == m.poskey) { viewIcon = view.maps[i].icon; break; }
+            if (m.icon != viewIcon) {
+                if (const int ic = dom_find_child(d, me, QStringLiteral("Icon")); ic >= 0) {
+                    if (m.icon.isEmpty()) dom_set_text(d, ic, QByteArray());
+                    else dom_set_text(d, ic, format_hex_like(dom_text(d, ic), to_hex_cp1252(m.icon)).toUtf8());
+                } else if (!m.icon.isEmpty()) {
+                    const int ne = dom_new_elem(d, QStringLiteral("Icon"), to_hex_cp1252(m.icon));
+                    if (ne >= 0) d.pool[me].children.append(ne);
+                }
+            }
+        }
         const int vmi = [&]() {           // view map with same poskey, if any
             for (int i = 0; i < view.maps.size(); ++i)
                 if (view.maps[i].poskey == m.poskey) return i;
