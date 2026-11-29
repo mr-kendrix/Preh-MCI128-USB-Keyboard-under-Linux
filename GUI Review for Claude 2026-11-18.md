@@ -71,3 +71,23 @@ Claude flagged after deletion of gui_main.cpp that the file is no longer lossles
 ## 2026-11-18 dark mode (commit 209fee1)
 - `QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Light)` — public property class in the fork (`QStyleHints`, Q_GUI_EXPORT)
 - **Pitfall:** `colorScheme()` getter stays platform-driven even after set (probe), signal doesn't fire → not assertable in gate; setter fixes native-control rendering only
+
+## Caption/Image + <Icon> (2026-11-29, commit 3523ea7)
+- Key dialog Appearance group: radio Caption <-> Image (QInputDialog::getText asks the file path on Image).
+- Map.icon added; dom_view parses <Icon>, dom_apply_model writes it (format preserved via format_hex_like).
+- KeyGrid paints the image centered on the cell (QPainter drawImage, this fork has no 5-arg scaled overload -> QRect overload).
+- Undo fix: backup was written before the out!=raw check -> no-op saves created orphan backups, undo dir and in-memory stack diverged (undo restored the wrong snapshot). Backup now happens only for real changes; the g_last_backup precondition on the DOM path was the chicken-and-egg that forced the serialize fallback (lossless markers lost) -> removed, backup failure now refuses the save.
+- Gates: --dlg-gate 0 FAIL, --layout-hard ok.
+
+## Image captions (2026-11-29, commit 76f3102)
+- KeyGrid tile: caption drawn in mm->fore on mm->back when set (vendor: "green MP3 on green key"), default dark-on-light otherwise.
+- Appearance box: capPrev QLabel styled fore/back showing the caption; imgPrev = 64px QPixmap of the icon; hint label "Optimal 143x143 px" (vendor wording).
+- imgRdo handler refreshes imgPrev right after the file pick.
+- Qt-fork pitfalls: no Qt::ImageKeepAspectRatio (Qt6 = Qt::KeepAspectRatio), setPixmap needs QPixmap::fromImage, QImage has no convertToARGB/setImage; argb_color needed a forward decl before KeyGrid.
+- Gates: --dlg-gate 0 FAIL, --layout-hard ok.
+
+## New-file wizard (2026-11-29, commits a0e048b + 6462b78)
+- 3 steps: name (getText) -> process (getItem, "Always" + live /proc/<pid>/comm of window probe) -> Create/Cancel confirm.
+- Gate cannot drive QInputDialog popups (popup steals keyboard grab; sendKeyEvent before popup exists = lost events, after = deadlock). Solution: `g_ask` seam — wizard calls ask(title,label,choices,def); gate overrides with canned answers, real UI keeps QInputDialog.
+- Wizard asserts in gate: path ends with the chosen name, recent[0]==path, status shows "rules for", model empty.
+- Pitfall: fork's Qt::Key is a scoped enum (Qt::Key(code) cast needed); QWidget::windowHandle() not window(); no keyboardGrabFocus in fork.
