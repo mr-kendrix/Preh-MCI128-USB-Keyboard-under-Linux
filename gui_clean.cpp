@@ -221,9 +221,8 @@ public:
         for (const CellRC &c : cells)
             if (c.rc.contains(p)) { sel = c.poskey; break; }
     }
-    void paintEvent(QPaintEvent *) override
+    void paint_into(QPainter &pt) const
     {
-        QPainter pt(this);
         pt.setBrush(QColor(0xd8, 0xdb, 0xdf)); pt.setPen(QColor(0x9a, 0xa0, 0xa8));
         pt.drawRoundedRect(rect().adjusted(0, 0, -1, -1), 6, 6);
         for (const CellRC &c : cells) {
@@ -258,7 +257,7 @@ public:
             if (lab.isEmpty()) continue;
             const Fit f = fit_label(lab, c.rc.width(), c.rc.height(), 12.0);
             if (f.lines.isEmpty()) continue;
-            pt.setPen(mm && mm->fore != -1 && mm->fore != -2 ? argb_color(mm->fore, Qt::black) : QColor(0x1f, 0x1f, 0x1f));
+            pt.setPen(mm && mm->fore != -2 ? argb_color(mm->fore, Qt::black) : QColor(0x1f, 0x1f, 0x1f));
             { QFont fo = pt.font(); fo.setPixelSize(qMax<int>(5, int(f.pt))); pt.setFont(fo); }
             const double lhh = f.pt * 1.2;
             double y = c.rc.y() + (c.rc.height() - f.lines.size() * lhh) / 2.0 + f.pt;
@@ -271,6 +270,11 @@ public:
                 y += lhh;
             }
         }
+    }
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter pt(this);
+        paint_into(pt);
     }
     void mouseDoubleClickEvent(QMouseEvent *ev) override
     {
@@ -1109,7 +1113,7 @@ pk_cur = -1;
             capFld->setText(mp ? mp->print_text : QString());
             {   // caption preview: caption text in fore on back; image preview: the icon scaled
                 QString css;
-                if (mp && mp->fore != -1 && mp->fore != -2) css += QStringLiteral(" color: %1;").arg(argb_color(mp->fore, Qt::black).name());
+                if (mp && mp->fore != -2) css += QStringLiteral(" color: %1;").arg(argb_color(mp->fore, Qt::black).name());
                 if (mp && mp->back != -1 && mp->back != -2) css += QStringLiteral(" background-color: %1;").arg(argb_color(mp->back, Qt::lightGray).name());
                 capPrev->setText(mp ? mp->print_text : QString());
                 capPrev->setStyleSheet(css.isEmpty() ? QString() : QStringLiteral("QLabel#capPrev{") + css + "}");
@@ -1150,7 +1154,7 @@ pk_cur = -1;
                 if (pt >= fontSz->minimum() && pt <= fontSz->maximum()) { fontSz->blockSignals(true); fontSz->setValue(pt); fontSz->blockSignals(false); }
                 QString css;
                 if (!fam.isEmpty() && pt > 0) css = QStringLiteral("font-family: \"%1\"; font-size: %2px;").arg(fam).arg(pt);
-                if (mp && mp->fore != -1 && mp->fore != -2) css += QStringLiteral(" color: %1;").arg(argb_color(mp->fore, Qt::black).name());
+                if (mp && mp->fore != -2) css += QStringLiteral(" color: %1;").arg(argb_color(mp->fore, Qt::black).name());
                 if (mp && mp->back != -1 && mp->back != -2) css += QStringLiteral(" background-color: %1;").arg(argb_color(mp->back, Qt::white).name());
                 const QString full = css.isEmpty() ? QString() : QStringLiteral("QLabel#sampleLbl{") + css + "}";
                 g_swatch_css = full; sampleLbl->setStyleSheet(full);
@@ -1244,7 +1248,7 @@ g_pick_fore = true;
               fg = mm.fore; bg = mm.back; break; }
           QString css;
           if (!fam.isEmpty() && pt > 0) css = QStringLiteral("font-family: \"%1\"; font-size: %2px;").arg(fam).arg(pt);
-          if (fg != -1 && fg != -2) { const QColor c = argb_color(fg, Qt::black);
+          if (fg != -2) { const QColor c = argb_color(fg, Qt::black);
               css += QStringLiteral(" color: %1;").arg(c.name()); }
           if (bg != -1 && bg != -2) { const QColor c = argb_color(bg, Qt::white);
               css += QStringLiteral(" background-color: %1;").arg(c.name()); }
@@ -2120,6 +2124,47 @@ g_pick_fore = true;
                       for (const Map &mm : bk2.maps) if (mm.poskey == pm.maps[0].poskey && mm.icon == pm.maps[0].icon) found = true;
                       if (!found) { std::printf("clicktest FAIL: icon not saved\n"); ++gfail; }
                   } }
+                {   // P0-1 gate: black key color + white text must be visible (white != -2)
+                  if (!pm.maps.isEmpty()) {
+                      Map &probe = pm.maps[0];
+                      const int saveBack = probe.back, saveFore = probe.fore;
+                      const QString saveIcon2 = probe.icon;
+                      const bool saveIconDirty = probe.icon_dirty;
+                      const QString saveText = probe.print_text;
+                      const QString saveLabel = g_labels.value(probe.poskey);
+                      probe.back = -16777216;   // 0xFF000000: black
+                      probe.fore = -1;          // 0xFFFFFFFF: white
+                      probe.print_text = QStringLiteral("W");
+                      probe.icon.clear(); probe.icon_dirty = false;
+                      g_labels.insert(probe.poskey, QStringLiteral("W"));
+                      // render via QImage+QPainter (same paint_into the widget uses — the widget
+                      // grab/render path mis-rasterises 12px text on the offscreen QPA)
+                      QImage rendered(grid->size(), QImage::Format_ARGB32_Premultiplied);
+                      rendered.fill(0);
+                      { QPainter pt(&rendered); grid->paint_into(pt); }
+                      rendered.save(QStringLiteral("/tmp/pkt_p01_render.png"));
+                      CellRC hit; bool foundCell = false;
+                      for (const CellRC &c : grid->cells) if (c.poskey == probe.poskey) { hit = c; foundCell = true; break; }
+                      //
+                      int white = 0;
+                      if (foundCell && !rendered.isNull()) {
+                          const QImage gi = rendered.copy(hit.rc);
+                          for (int y = 0; y < gi.height(); ++y)
+                              for (int x = 0; x < gi.width(); ++x) {
+                                  const QRgb px = gi.pixel(x, y);
+                                  if (qRed(px) > 240 && qGreen(px) > 240 && qBlue(px) > 240) ++white;
+                              }
+                      }
+                      if (!foundCell) { std::printf("clicktest FAIL: P0-1 tile cell not found\n"); ++gfail; }
+                      if (white < 2) { std::printf("clicktest FAIL: P0-1 white text invisible (%d white px in tile %d rc=%dx%d)\n", white, probe.poskey, hit.rc.width(), hit.rc.height()); ++gfail; }
+                      else std::printf("clicktest P0-1 ok: %d white px in tile %d\n", white, probe.poskey);
+                      // restore the model (saved-file content already verified)
+                      probe.back = saveBack; probe.fore = saveFore; probe.print_text = saveText;
+                      probe.icon = saveIcon2; probe.icon_dirty = saveIconDirty;
+                      if (saveLabel.isEmpty()) g_labels.remove(probe.poskey); else g_labels.insert(probe.poskey, saveLabel);
+                      grid->update();
+                  }
+                }
                 { QFile vf(path);
                   if (!vf.open(QIODevice::ReadOnly)) { std::printf("clicktest FAIL: saved file unreadable\n"); ++gfail; }
                   else { const Pmap bk = parse_pmap(vf.readAll()); vf.close();

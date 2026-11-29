@@ -162,7 +162,7 @@ Pmap parse_pmap(const QString &xml) {
                     QRegularExpression r("<" + tag + ">([^<]*)</" + tag + ">",
                                          QRegularExpression::DotMatchesEverythingOption);
                     const QRegularExpressionMatch m = r.match(blk);
-                    if (!m.isValid() || m.captured(1).trimmed().isEmpty()) return -1;
+                    if (!m.isValid() || m.captured(1).trimmed().isEmpty()) return -2;
                     const QString v = unhex_local(m.captured(1).trimmed()).trimmed();
                     if (v == QLatin1String("-1")) return -1;            // vendor: default
                     return v.toInt();                                    // signed int color
