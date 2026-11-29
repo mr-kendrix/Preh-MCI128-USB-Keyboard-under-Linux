@@ -370,6 +370,7 @@ struct GuiApp {
     QToolButton *procBtn = nullptr;
     QString g_proc_choice;
     std::function<void()> build_proc_popup;
+    std::function<void()> f_newwizard;
     std::function<void()> g_openSettingsTab;
     QString undoDir;
     int g_undo_seq = 0;
@@ -1507,7 +1508,31 @@ g_pick_fore = true;
         g_recent.prepend(p);
         save_recent();
     };
-    f_newfile = [&]() { pm = Pmap(); g_geom.clear(); g_snap.clear(); g_labels.clear(); grid->relayout(); };
+    f_newfile = [&]() { pm = Pmap(); g_geom.clear(); g_snap.clear(); g_labels.clear(); grid->relayout(); };    f_newwizard = [&]() {   // vendor 3-step wizard: name -> process -> confirm
+        bool ok = false;
+        const QString name = QInputDialog::getText(&win, QStringLiteral("New file"),
+            QStringLiteral("Name of the new mapping file:"), QLineEdit::Normal,
+            QStringLiteral("new.pmap"), &ok);
+        if (!ok || name.trimmed().isEmpty()) return;
+        QStringList procs{ QStringLiteral("Always") };
+        for (const auto &wp : pktm::list_windows(20)) {
+            QString pname; QFile cf(QStringLiteral("/proc/%1/comm").arg(wp.second));
+            if (cf.open(QIODevice::ReadOnly)) { pname = cf.readAll().trimmed(); cf.close(); }
+            if (!pname.isEmpty() && !procs.contains(pname)) procs << pname;
+        }
+        QString proc = QInputDialog::getItem(&win, QStringLiteral("New file"),
+            QStringLiteral("Which process do the rules belong to?"), procs, 0, true, &ok);
+        if (!ok) return;
+        QString done = QInputDialog::getItem(&win, QStringLiteral("New file"),
+            QStringLiteral("Create the new empty file now?"),
+            { QStringLiteral("Create"), QStringLiteral("Cancel") }, 0, true, &ok);
+        if (!ok || done != QStringLiteral("Create")) return;
+        f_newfile();
+        path = (name.contains(QLatin1Char('/')) ? name : QDir(QDir::homePath()).filePath(QStringLiteral(".local/share/pkteditor")) + QLatin1Char('/') + name);
+        g_recent.prepend(path);
+        pathlbl->setText(QStringLiteral("%1 | rules for '%2'").arg(path).arg(proc));
+        grid->update();
+    };
     do_open_file = [&](const QString &p) {
         QFile of(p);
         if (!of.open(QIODevice::ReadOnly)) return;
@@ -1553,7 +1578,7 @@ g_pick_fore = true;
         mk_item(fmenus[0], QStringLiteral("Restore"), [&]{ f_openrestore(); });
         mk_item(fmenus[0], QStringLiteral("Open template"), [&]{ if (!g_template.isEmpty()) do_open_file(g_template); });
         mk_item(fmenus[0], QStringLiteral("Upload"), [&]{ if (g_up) { g_up->run_now(); uplbl->setText(g_up->status_text()); } });
-        mk_item(fmenus[0], QStringLiteral("New"), [&]{ f_newfile(); });
+        mk_item(fmenus[0], QStringLiteral("New"), [&]{ f_newwizard(); });
         mk_item(fmenus[0], QStringLiteral("Open"), [&]{ f_openfile(); });
         mk_item(fmenus[0], QStringLiteral("Close"), [&]{ f_closefile(); });
         mk_item(fmenus[0], QStringLiteral("Reload"), [&]{ f_push_reload(); });
@@ -1601,7 +1626,7 @@ g_pick_fore = true;
     fontBtn->connect(fontBtn, &QToolButton::clicked, [&]{ f_font_open(); });
     qpick->connect(qpick, &QFontDialog::currentFontChanged, [&]{ f_font_ok(); f_appear(); });
     QObject::connect(cpick, &QColorDialog::colorSelected, [&]{ f_pick_ok(); f_appear(); });
-    g_ribnew->connect(g_ribnew, &QToolButton::clicked, [&]{ f_newfile(); });
+    g_ribnew->connect(g_ribnew, &QToolButton::clicked, [&]{ f_newwizard(); });
     g_ribundo->connect(g_ribundo, &QToolButton::clicked, [&]() { f_undo2(); });
     g_ribrecent->connect(g_ribrecent, &QToolButton::clicked, [&]{ if (!g_recent.isEmpty()) do_open_file(g_recent.first()); });
     g_ribclose->connect(g_ribclose, &QToolButton::clicked, [&]{ f_closefile(); });
