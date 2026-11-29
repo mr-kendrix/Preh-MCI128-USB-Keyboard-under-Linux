@@ -20,10 +20,10 @@ Install (AUR): see `PKGBUILD` — `makepkg -si` gives `/usr/bin/pkteditor`.
   `Mr.Kendrix.pmap`). Clicking a cap selects its Map; the sidebar edits its `<LAYER>`s
   (`+ Layer` / `Set` / `Layer lösch`); `Speich` writes through `serialize_pmap()` and re-parses.
 - GUI gates (headless, no display needed):
-  `./b/pkteditor <pmap> --smoke` → `rows=8 caps=110 slots=128 name=MCI 128 maps=32`;
-  `--cells H12,A1 --set MACRO --save out.pmap` (or raw board coords `--cells "px:32,32;H12"` — `;`
-  separates when `px:` keeps its own comma) → per-cell layer report + `STABLE=yes` reload line;
-  `--shot out.png` → the identical paint routine rendered by Qt's offscreen plugin.
+  `./b/pkteditor <pmap> --layout-hard` → structure gate (window parts, grid fraction);
+  `--dlg-gate` → dialog clicktest (save/undo/icon/wizard/submenu/pairing);
+  `--openlast-gate` → last-opened-file restore; `--shot` → offscreen renders (1920x1080/1366x768);
+  `--bench` → structure gate + timing table (ctor, parse, serialize, dom round-trip, atomic save).
 - Serializer (LB4): `serialize_pmap()` writes vendor tags (`<POSKeyMapper><MAPPING><LAYOUT>`,
   mixed-case `<POSKey>/<Type>/<Value>/<Name>`) and hex-cp1252 POSKeys, so save→reload round-trips.
   The old form wrote `<POSKEY>` as raw 16-bit hex, which its own parser read back as POSKey 0.

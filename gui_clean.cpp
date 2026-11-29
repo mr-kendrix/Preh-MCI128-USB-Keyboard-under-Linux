@@ -351,7 +351,8 @@ struct GuiApp {
     QWidget win;
     Pmap pm;
     St st;
-    bool shot=false, hard=false, dlgategate=false, olastgate=false, dbg=false;
+    bool shot=false, hard=false, dlgategate=false, olastgate=false, dbg=false, bench=false;
+    std::chrono::steady_clock::time_point g_t_begin, g_t_ctor_end;
     QString path;
     QMenu *fmenus[5] = { nullptr };
     QWidget *ribgrp[5] = { nullptr };
@@ -570,6 +571,7 @@ struct GuiApp {
 
     GuiApp(int argc, char **argv)
     {
+    g_t_begin = std::chrono::steady_clock::now();
 
     for (int i = 1; i < argc; ++i) {
         const QString a = argv[i];
@@ -577,6 +579,7 @@ struct GuiApp {
         else if (a == "--layout-hard") hard = true;
         else if (a == "--dlg-gate") dlgategate = true;
         else if (a == "--openlast-gate") olastgate = true;
+        else if (a == "--bench") bench = true;
         else if (a == "--debug") dbg = true;
         else if (!a.startsWith("--")) path = a;
     }
@@ -1818,8 +1821,13 @@ g_pick_fore = true;
     setmin();
     win.show();
 
+    g_t_ctor_end = std::chrono::steady_clock::now();
+
     }
     int run() {
+    if (bench) hard = true;   // structure gate is the smoke-equivalent; the bench times it
+    const auto t_run0 = std::chrono::steady_clock::now();
+    const auto t_hard_start = std::chrono::steady_clock::now();
     if (hard) {
         QSet<QString> expect = {"accent", "ribbon", "mainrow", "statusbar"};   // no menu bar (original has none); the menu: QMenus are invisible helpers
         QSet<QString> seen;
@@ -1848,6 +1856,7 @@ g_pick_fore = true;
         if (frac < 0.40) { std::printf("HARD FAIL: grid only %.1f%% of window\n", frac * 100); ++gfail; }
         std::printf("hard: grid=%.1f%% parts ok=%d\n", frac * 100, gfail == 0 ? 1 : 0);
     }
+    const double hard_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_hard_start).count();
 
     if (shot) {
         struct Sh { const char *f; int w, h; };
@@ -2248,6 +2257,48 @@ g_pick_fore = true;
         if (path.isEmpty()) { std::printf("openlast FAIL: no file opened\n"); return 2; }
         std::printf("openlast ok: %s\n", path.toUtf8().constData());
         return 0;
+    }
+    if (bench) {
+        // Bench gate: hard gate must pass, then the timing table. Informational only -- no timing
+        // thresholds (a shared box is noisy). Exit code stays gfail-based, like the other gates.
+        QFile rf(path);
+        if (!rf.open(QIODevice::ReadOnly)) { std::printf("bench FAIL: cannot read pmap '%s'\n", path.toUtf8().constData()); return 2; }
+        const QByteArray rawb = rf.readAll(); rf.close();
+        auto wall = [](std::chrono::steady_clock::time_point a, std::chrono::steady_clock::time_point b) {
+            return std::chrono::duration<double, std::milli>(b - a).count(); };
+        const int NPARSE = 100, NSER = 100, NDOM = 20, NWRITE = 10;
+
+        const auto t_parse0 = std::chrono::steady_clock::now();
+        Pmap pm2; for (int i = 0; i < NPARSE; ++i) pm2 = parse_pmap(rawb);
+        double parse_ms = wall(t_parse0, std::chrono::steady_clock::now());
+
+        const auto t_ser0 = std::chrono::steady_clock::now();
+        for (int i = 0; i < NSER; ++i) (void)serialize_pmap(pm);
+        double ser_ms = wall(t_ser0, std::chrono::steady_clock::now());
+
+        const auto t_dom0 = std::chrono::steady_clock::now();
+        int dom_exact = 0, dom_err = 0;
+        DomDoc dd;
+        for (int i = 0; i < NDOM; ++i) {
+            if (!dom_parse(rawb, dd)) { ++dom_err; continue; }
+            if (dom_serialize(dd) == rawb) ++dom_exact;
+        }
+        double dom_ms = wall(t_dom0, std::chrono::steady_clock::now());
+
+        const auto t_w0 = std::chrono::steady_clock::now();
+        const QString tmp = QDir::tempPath() + QLatin1Char('/') + QStringLiteral("pkt_bench_%1.pmap").arg(QDateTime::currentMSecsSinceEpoch());
+        int write_err = 0;
+        for (int i = 0; i < NWRITE; ++i) if (!write_atomic(tmp, rawb).isEmpty()) ++write_err;
+        QFile::remove(tmp);
+        double write_ms = wall(t_w0, std::chrono::steady_clock::now());
+
+        std::printf("bench: ctor=%.1f ms  hard-gate=%.1f ms (%s)\n", wall(g_t_begin, g_t_ctor_end), hard_ms, gfail == 0 ? "ok" : "FAIL");
+        std::printf("bench: parse %.1f ms total (%.2f ms/op, n=%d)\n", parse_ms, parse_ms / NPARSE, NPARSE);
+        std::printf("bench: serialize %.1f ms total (%.2f ms/op, n=%d)\n", ser_ms, ser_ms / NSER, NSER);
+        std::printf("bench: dom-roundtrip %.1f ms total (%.2f ms/op, n=%d, exact=%d/%d, err=%d)\n",
+                    dom_ms, dom_ms / NDOM, NDOM, dom_exact, NDOM - dom_err, dom_err);
+        std::printf("bench: atomic-save(temp) %.1f ms total (%.2f ms/op, n=%d, err=%d)\n", write_ms, write_ms / NWRITE, NWRITE, write_err);
+        std::printf("bench: total run %.1f s\n", wall(t_run0, std::chrono::steady_clock::now()) / 1000.0);
     }
     if (!shot && !hard && !dlgategate) return app->exec();   // real run: event loop
     return gfail ? 1 : 0;
