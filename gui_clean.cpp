@@ -175,6 +175,7 @@ static QString processName(int pid)
     return s.isEmpty() ? QString::number(pid) : s;
 }
 
+static QColor argb_color(int v, const QColor &dflt);
 struct CellRC { int poskey = 0; QRect rc; };
 static const Pmap *g_pm = nullptr;     // live model for tile coloring
 static int g_ctx_pk = -1;              // right-clicked poskey
@@ -252,10 +253,11 @@ public:
                 }
             }
             const QString lab = g_labels.value(c.poskey);
+            if (mm && mm->back != -1 && mm->back != -2) { pt.setBrush(argb_color(mm->back, Qt::lightGray)); pt.setPen(QPen(pt.brush().color())); pt.drawRoundedRect(c.rc, 2, 2); }
             if (lab.isEmpty()) continue;
             const Fit f = fit_label(lab, c.rc.width(), c.rc.height(), 12.0);
             if (f.lines.isEmpty()) continue;
-            pt.setPen(QColor(0x1f, 0x1f, 0x1f));
+            pt.setPen(mm && mm->fore != -1 && mm->fore != -2 ? argb_color(mm->fore, Qt::black) : QColor(0x1f, 0x1f, 0x1f));
             { QFont fo = pt.font(); fo.setPixelSize(qMax<int>(5, int(f.pt))); pt.setFont(fo); }
             const double lhh = f.pt * 1.2;
             double y = c.rc.y() + (c.rc.height() - f.lines.size() * lhh) / 2.0 + f.pt;
@@ -484,6 +486,8 @@ struct GuiApp {
     QTextEdit *previewBox = nullptr;
     QSpinBox *holdSpin = nullptr;
     QLabel *sampleLbl = nullptr;
+    QLabel *capPrev = nullptr;
+    QLabel *imgPrev = nullptr;
     QDialog *rdlg = nullptr;
     QVBoxLayout *rlv = nullptr;
     QLabel *rHdr = nullptr;
@@ -968,6 +972,10 @@ sampleLbl = new QLabel(dlg); sampleLbl->setObjectName("sampleLbl");
     capRdo = new QRadioButton(gA); capRdo->setObjectName("capRdo"); capRdo->setText(QStringLiteral("Caption"));
     imgRdo = new QRadioButton(gA); imgRdo->setObjectName("imgRdo"); imgRdo->setText(QStringLiteral("Image (143x143)"));
     ga->addWidget(capRdo, 3, 0); ga->addWidget(imgRdo, 3, 1);
+    capPrev = new QLabel(gA); capPrev->setObjectName("capPrev");
+    imgPrev = new QLabel(gA); imgPrev->setObjectName("imgPrev");
+    ga->addWidget(capPrev, 3, 2); ga->addWidget(imgPrev, 3, 3);
+    ga->addWidget(new QLabel(QStringLiteral("Optimal 143 x 143 px"), gA), 3, 4);
     ga->addWidget(new QLabel(QStringLiteral("Font:"), gA), 4, 0); ga->addWidget(fontBtn, 4, 1);
     ga->addWidget(fontSz, 2, 2, 1, 2); ga->addWidget(sampleLbl, 2, 4, 1, 2);
     ga->setColumnStretch(5, 1);
@@ -1093,6 +1101,16 @@ pk_cur = -1;
                                  btfFld, repFld, slwFld, layerW, browserPick, holdSpin };
             for (QWidget *w : quiet) w->blockSignals(true);   // loading must not trigger the "apply" handlers
             capFld->setText(mp ? mp->print_text : QString());
+            {   // caption preview: caption text in fore on back; image preview: the icon scaled
+                QString css;
+                if (mp && mp->fore != -1 && mp->fore != -2) css += QStringLiteral(" color: %1;").arg(argb_color(mp->fore, Qt::black).name());
+                if (mp && mp->back != -1 && mp->back != -2) css += QStringLiteral(" background-color: %1;").arg(argb_color(mp->back, Qt::lightGray).name());
+                capPrev->setText(mp ? mp->print_text : QString());
+                capPrev->setStyleSheet(css.isEmpty() ? QString() : QStringLiteral("QLabel#capPrev{") + css + "}");
+                QImage im; if (mp && !mp->icon.isEmpty()) im = QImage(mp->icon);
+                if (!im.isNull()) { const int side = 64; imgPrev->setPixmap(QPixmap::fromImage(im.scaled(QSize(side, side), Qt::KeepAspectRatio))); imgPrev->show(); }
+                else { imgPrev->setText(QStringLiteral("(no image)")); }
+            }
             edit->setText(ly && ty == QLatin1String("TEXT") ? ly->value : QString());
             {   const QString v = (ly && ty == QLatin1String("APPLICATION")) ? ly->value : QString();
                 const int k = v.indexOf(QStringLiteral("::"));
@@ -1270,6 +1288,8 @@ g_pick_fore = true;
             QStringLiteral("Image file (png/jpg):"), QLineEdit::Normal, QString(), &ok);
         if (!ok || f.trimmed().isEmpty()) return;
         for (Map &mm : pm.maps) if (mm.poskey == pk_cur) { mm.icon = f.trimmed(); break; }
+        { QImage im(f.trimmed());
+          if (!im.isNull()) imgPrev->setPixmap(QPixmap::fromImage(im.scaled(QSize(64, 64), Qt::KeepAspectRatio))); }
         grid->update();
     });
     capRdo->connect(capRdo, &QRadioButton::clicked, [&]() {
