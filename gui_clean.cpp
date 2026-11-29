@@ -533,6 +533,7 @@ struct GuiApp {
     std::function<void()> f_prev;           // live preview of the rule currently shown in the dialog
     std::function<void()> f_flags;
     std::function<void()> f_fnapply;
+    std::function<void(const QString &)> apply_preview;   // shared preview renderer (dlg_refresh-safe)
     std::function<void()> f_applymacro;
     std::function<void()> f_addmacro;
     std::function<void()> f_preview;
@@ -1270,6 +1271,16 @@ g_pick_fore = true;
             break;
         }
     };
+    // shared preview renderer: shows the daemon's verdict and (on REJECTED)
+    // blocks the Save button -- the plan's headline: "prevents rules that the
+    // daemon would reject". "RUN" (valid action layer) stays enabled.
+    apply_preview = [&](const QString &pv) {
+        previewBox->setPlainText(pv);
+        const bool rejected = pv.startsWith(QStringLiteral("REJECTED"));
+        previewBox->setStyleSheet(rejected
+            ? QStringLiteral("QTextEdit{background:#fbecec;color:#7a1a1a;}") : QString());
+        saveBtn->setEnabled(!rejected);
+    };
     f_prev = [&]() {
         if (pk_cur < 0) return;
         for (const Map &mm : pm.maps) if (mm.poskey == pk_cur) {
@@ -1282,7 +1293,7 @@ g_pick_fore = true;
                     l.value = appPath->text() + (appPars->text().isEmpty() ? QString() : QStringLiteral("::") + appPars->text());
                 else if (l.type == QLatin1String("WEBSITE") && !webLink->text().isEmpty()) l.value = webLink->text();
             }
-            previewBox->setPlainText(pktm::preview_map(t, i + 1));
+            apply_preview(pktm::preview_map(t, i + 1));
             break;
         }
     };
@@ -1347,12 +1358,12 @@ g_pick_fore = true;
         for (const Map &m2 : pm.maps) if (m2.poskey == pk_cur) {
             const QString pv1 = pktm::preview_map(m2, spinl->value());
             previewLbl->setText(pv1);
-            previewBox->setPlainText(pv1);
+            apply_preview(pv1);
             
             return;
         }
         previewLbl->setText(QStringLiteral("EMPTY (no layer)"));
-        previewBox->setPlainText(QStringLiteral("EMPTY (no layer)"));
+        apply_preview(QStringLiteral("EMPTY (no layer)"));
     };
         f_settype = [&](const QString &t) { g_newtype = t; };
     f_applytype = [&]() { const int i = (g_row_hint >= 0 ? g_row_hint : layerW->currentRow());
@@ -1877,6 +1888,32 @@ g_pick_fore = true;
         }
     }
     if (dlgategate && true) {
+        // --- sandbox: run the whole clicktest on a temp copy + temp undo dir, then restore
+        // the real file byte-exactly at the end. The gate's saves go to the temp file, so a
+        // crash or a FAIL cannot leave the real vendor file rewritten (or the real undo dir
+        // polluted). The wizard path stays real by design -- nothing is written there.
+        const QByteArray gateOriginal = [&]{
+            QFile f(path);
+            if (!f.open(QIODevice::ReadOnly)) return QByteArray();
+            const QByteArray rb = f.readAll(); f.close();
+            return rb;
+        }();
+        const QString gateRealPath = path;
+        const QString gateRealUndo = undoDir;
+        const QString gateTmpFile = [&]{
+            if (path.isEmpty()) return QString();
+            const QString tmp = QDir::tempPath() + QLatin1Char('/') + QStringLiteral("pkt_gate_%1.pmap").arg(QDateTime::currentMSecsSinceEpoch());
+            write_atomic(tmp, gateOriginal);
+            return tmp;
+        }();
+        const QString gateTmpUndo = [&]{
+            if (gateTmpFile.isEmpty()) return QString();
+            return QDir::tempPath() + QLatin1Char('/') + QStringLiteral("pkt_gate_undo_%1").arg(QDateTime::currentMSecsSinceEpoch());
+        }();
+        if (!gateTmpFile.isEmpty()) {
+            path = gateTmpFile;
+            undoDir = gateTmpUndo;
+        }
         int pk = -1;
         for (const CellRC &c : grid->cells) {
             bool has = false;
@@ -1951,6 +1988,86 @@ g_pick_fore = true;
                 bool webOk = false;
                 for (const Map &mm : pm.maps) if (mm.poskey == pk) { webOk = (!mm.layers.isEmpty() && mm.layers.last().type == QStringLiteral("WEBSITE")); break; }
                 if (!webOk) { std::printf("clicktest FAIL: web layer type not stored\n"); ++gfail; }
+                // per-layer flags: Bring to front / AutoRepeat / SlowOutput (moved before the
+                // ctx-menu section so layers are guaranteed present -- it used to sit after
+                // f_cancel()/g_undos, when g_layers was empty, and never ran at all)
+                if (!g_layers.isEmpty()) {
+                    g_row_hint = 0;   // Always (TEXT) layer
+                    btfFld->setChecked(true); repFld->setChecked(false); slwFld->setChecked(false);
+                    f_flags();
+                    const int fi = 0;
+                    { bool ok = false;
+                      for (const Map &mm : pm.maps) if (mm.poskey == pk && fi < mm.layers.size()) { ok = (mm.layers[fi].btf == QStringLiteral("true")); break; }
+                      if (!ok) { std::printf("clicktest FAIL: btf flag not set\n"); ++gfail; } }
+                    f_save();
+                    { QFile vf2(path);
+                      bool foundb = false;
+                      if (vf2.open(QIODevice::ReadOnly)) { const QString all = vf2.readAll(); vf2.close();
+                        const QString hx = to_hex_cp1252(QStringLiteral("true")).toLower();
+                        foundb = all.contains(QStringLiteral("<BringToForeground>")) && all.toLower().contains(hx); }
+                      if (!foundb) { std::printf("clicktest FAIL: btf not serialized\n"); ++gfail; } }
+                    btfFld->setChecked(false);
+                    g_row_hint = fi;
+                    f_flags();
+                    {   // web link on the WEBSITE layer (last)
+                      const int fi2 = g_layers.size() - 1;
+                      webLink->setText(QStringLiteral("https://undo.test"));
+                      appPath->setText(QStringLiteral("/usr/bin/soffice"));
+                      g_row_hint = fi2;
+                      f_fnapply();
+                      const QString want = QStringLiteral("https://undo.test");
+                      bool valOk = false;
+                      for (const Map &mm : pm.maps) if (mm.poskey == pk && fi2 < mm.layers.size())
+                          valOk = (mm.layers[fi2].value == want);
+                      if (!valOk) { std::printf("clicktest FAIL: web link not applied\n"); ++gfail; }
+                      f_save();
+                      QFile vf3(path);
+                      bool linkIn = false;
+                      if (vf3.open(QIODevice::ReadOnly)) { const QString all = vf3.readAll(); vf3.close();
+                          linkIn = all.toLower().contains(to_hex_cp1252(want).toLower()); }
+                      if (!linkIn) { std::printf("clicktest FAIL: link not serialized\n"); ++gfail; }
+                    }
+                    browserPick->setCurrentIndex(1);
+                    if (browserPick->currentText() != QStringLiteral("Firefox")) { std::printf("clicktest FAIL: browser pick wrong\n"); ++gfail; }
+                    browserPick->setCurrentIndex(0);
+                    // preview + macro slots + validation on the Always (TEXT) layer
+                    g_row_hint = 0;
+                    spinl->setValue(1);
+                    dlg_refresh(pk);
+                    f_preview();
+                    { const QString pv = previewLbl->text();
+                      if (pv.startsWith("EMPTY") || pv.isEmpty() || !pv.contains("down")) { std::printf("clicktest FAIL: preview invalid\n"); ++gfail; } }
+                    macroPick->setCurrentIndex(2);   // N2
+                    if (macroPick->currentText() != QStringLiteral("N2")) { std::printf("clicktest FAIL: macro pick wrong\n"); ++gfail; }
+                    g_row_hint = 0;
+                    f_applymacro();
+                    f_preview();
+                    { const QString pv2 = previewLbl->text();
+                      if (!pv2.contains("down") || pv2.contains("REJECTED")) { std::printf("clicktest FAIL: macro preview invalid\n"); ++gfail; } }
+                    g_macro.clear(); macroSlots->clear();
+                    macroPick->setCurrentIndex(16); f_addmacro();   // slot: UP
+                    macroPick->setCurrentIndex(2);  f_addmacro();   // slot: N2  -> value {UP}{N2}
+                    f_preview();
+                    { const QString pv3 = previewLbl->text();
+                      const QString bx = previewBox->toPlainText();
+                      if (pv3.contains("REJECTED") || pv3.count("down") < 2 || !bx.contains("TYPES")) { std::printf("clicktest FAIL: two-slot macro not expanded\n"); ++gfail; } }
+                    g_macro.clear(); macroSlots->clear();
+                    // validation gate: an unsupported macro must show REJECTED and block Save
+                    g_row_hint = 0;
+                    spinl->setValue(1);
+                    dlg_refresh(pk);
+                    edit->setText(QStringLiteral("{NOPE}"));
+                    f_prev();
+                    if (!previewBox->toPlainText().startsWith(QStringLiteral("REJECTED"))) { std::printf("clicktest FAIL: bad macro not rejected\n"); ++gfail; }
+                    if (saveBtn->isEnabled()) { std::printf("clicktest FAIL: save not blocked on reject\n"); ++gfail; }
+                    edit->setText(QStringLiteral("KN1"));
+                    f_prev();
+                    if (previewBox->toPlainText().startsWith(QStringLiteral("REJECTED")) || !saveBtn->isEnabled()) { std::printf("clicktest FAIL: save not restored on fix\n"); ++gfail; }
+                    { bool ok = false;
+                      for (const Map &mm : pm.maps) if (mm.poskey == pk && 1 < mm.layers.size()) { ok = (mm.layers[0].btf == QStringLiteral("false")); break; }
+                      if (!ok) { std::printf("clicktest FAIL: btf clear not applied\n"); ++gfail; } }
+                }
+
                 // right-click context menu: Edit/Copy/Paste/Delete via g_ctx_*
                 if (g_ctx_pk < 0) g_ctx_pk = pk;
                 { int have = 0;
@@ -2008,67 +2125,6 @@ g_pick_fore = true;
                   else { const Pmap bk = parse_pmap(vf.readAll()); vf.close();
                          if (bk.maps.size() != pm.maps.size()) { std::printf("clicktest FAIL: save roundtrip count differs\n"); ++gfail; } }
                 }
-                // per-layer flags: Bring to front / AutoRepeat / SlowOutput
-                if (!g_layers.isEmpty()) {
-                    btfFld->setChecked(true); repFld->setChecked(false); slwFld->setChecked(false);
-                    g_row_hint = qMin(row, g_layers.size() - 1);
-                    f_flags();
-                    const int fi = qBound(0, g_row_hint, g_layers.size() - 1);
-                    { bool ok = false;
-                      for (const Map &mm : pm.maps) if (mm.poskey == pk && fi < mm.layers.size()) { ok = (mm.layers[fi].btf == QStringLiteral("true")); break; }
-                      if (!ok) { std::printf("clicktest FAIL: btf flag not set\n"); ++gfail; } }
-                    f_save();
-                    { QFile vf2(path);
-                      bool foundb = false;
-                      if (vf2.open(QIODevice::ReadOnly)) { const QString all = vf2.readAll(); vf2.close();
-                        const QString hx = to_hex_cp1252(QStringLiteral("true"));
-                        foundb = all.contains(QStringLiteral("<BringToForeground>")) && all.contains(hx); }
-                      if (!foundb) { std::printf("clicktest FAIL: btf not serialized\n"); ++gfail; } }
-                    btfFld->setChecked(false);
-                    g_row_hint = fi;
-                    f_flags();
-                    {
-                      const int fi2 = fi;
-                      webLink->setText(QStringLiteral("https://undo.test"));
-                      appPath->setText(QStringLiteral("/usr/bin/soffice"));
-                      f_fnapply();
-                      const QString want = QStringLiteral("https://undo.test");
-                      bool valOk = false;
-                      for (const Map &mm : pm.maps) if (mm.poskey == pk && fi2 < mm.layers.size())
-                          valOk = (mm.layers[fi2].value == want);
-                      if (!valOk) { std::printf("clicktest FAIL: web link not applied\n"); ++gfail; }
-                      f_save();
-                      QFile vf3(path);
-                      bool linkIn = false;
-                      if (vf3.open(QIODevice::ReadOnly)) { const QString all = vf3.readAll(); vf3.close();
-                          linkIn = all.contains(to_hex_cp1252(want)); }
-                      if (!linkIn) { std::printf("clicktest FAIL: link not serialized\n"); ++gfail; }
-                    }
-                    browserPick->setCurrentIndex(1);
-                    if (browserPick->currentText() != QStringLiteral("Firefox")) { std::printf("clicktest FAIL: browser pick wrong\n"); ++gfail; }
-                    browserPick->setCurrentIndex(0);
-                    f_preview();
-                    { const QString pv = previewLbl->text();
-                      if (pv.startsWith("EMPTY") || pv.isEmpty() || !pv.contains("down")) { std::printf("clicktest FAIL: preview invalid\n"); ++gfail; } }
-                    macroPick->setCurrentIndex(2);   // N2
-                    if (macroPick->currentText() != QStringLiteral("N2")) { std::printf("clicktest FAIL: macro pick wrong\n"); ++gfail; }
-                    g_row_hint = fi;
-                    f_applymacro();
-                    f_preview();
-                    { const QString pv2 = previewLbl->text();
-                      if (!pv2.contains("down") || pv2.contains("REJECTED")) { std::printf("clicktest FAIL: macro preview invalid\n"); ++gfail; } }
-                    g_macro.clear(); macroSlots->clear();
-                    macroPick->setCurrentIndex(16); f_addmacro();   // slot: UP
-                    macroPick->setCurrentIndex(2);  f_addmacro();   // slot: N2  -> value {UP}{N2}
-                    f_preview();
-                    { const QString pv3 = previewLbl->text();
-                      const QString bx = previewBox->toPlainText();
-                      if (pv3.contains("REJECTED") || pv3.count("down") < 2 || !bx.contains("TYPES")) { std::printf("clicktest FAIL: two-slot macro not expanded\n"); ++gfail; } }
-                    g_macro.clear(); macroSlots->clear();
-                    { bool ok = false;
-                      for (const Map &mm : pm.maps) if (mm.poskey == pk && fi < mm.layers.size()) { ok = (mm.layers[fi].btf == QStringLiteral("false")); break; }
-                      if (!ok) { std::printf("clicktest FAIL: btf clear not applied\n"); ++gfail; } }
-                }
                 // vendor Undo: second save then restore newest backup
                 {
                     edit->setText(QStringLiteral("UNDO-MARK"));
@@ -2103,7 +2159,7 @@ g_pick_fore = true;
                   for (QObject *ch : fmenus[0]->children()) if (qobject_cast<QAction *>(ch)) ++qacts;
                   if (qacts < 3) { std::printf("clicktest FAIL: File menu items %d < 3\n", qacts); ++gfail; }
                   QFile rf(recentFile); bool hasP = false;
-                  if (rf.open(QIODevice::ReadOnly)) { hasP = rf.readAll().contains(path.toUtf8()); rf.close(); }
+                  if (rf.open(QIODevice::ReadOnly)) { hasP = rf.readAll().contains(gateRealPath.toUtf8()); rf.close(); }
                   if (!hasP) { std::printf("clicktest FAIL: recent list lacks current file\n"); ++gfail; }
                 }
                 { f_export();
@@ -2249,6 +2305,15 @@ g_pick_fore = true;
               if (g_recent.isEmpty() || g_recent[0] != path) { std::printf("clicktest FAIL: wizard recent not pushed\n"); ++gfail; }
               if (!pathlbl->text().contains(QStringLiteral("rules for"))) { std::printf("clicktest FAIL: wizard status missing process\n"); ++gfail; }
               if (!pm.maps.isEmpty()) { std::printf("clicktest FAIL: wizard model not empty\n"); ++gfail; }
+            }
+            // --- sandbox teardown: restore the real file/dirs byte-exactly, drop temp artifacts ---
+            if (!gateTmpFile.isEmpty()) {
+                write_atomic(gateRealPath, gateOriginal);
+                path = gateRealPath;
+                undoDir = gateRealUndo;
+                QFile::remove(gateTmpFile);
+                std::error_code gateEc;
+                std::filesystem::remove_all(std::filesystem::path(gateTmpUndo.toStdString()), gateEc);
             }
             std::printf("dlg gate done\n");
         }

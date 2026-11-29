@@ -21,7 +21,10 @@ Install (AUR): see `PKGBUILD` — `makepkg -si` gives `/usr/bin/pkteditor`.
   (`+ Layer` / `Set` / `Layer lösch`); `Speich` writes through `serialize_pmap()` and re-parses.
 - GUI gates (headless, no display needed):
   `./b/pkteditor <pmap> --layout-hard` → structure gate (window parts, grid fraction);
-  `--dlg-gate` → dialog clicktest (save/undo/icon/wizard/submenu/pairing);
+  `--dlg-gate` → dialog clicktest (save/undo/icon/wizard/submenu/pairing) + live-validation
+    (preview REJECTED → Save disabled; per-layer flags/web link/macro slots/two-slot macro).
+    The clicktest runs on a temp copy + temp undo dir and restores the real file byte-exactly
+    before exit, so it can never rewrite or pollute the vendor file;
   `--openlast-gate` → last-opened-file restore; `--shot` → offscreen renders (1920x1080/1366x768);
   `--bench` → structure gate + timing table (ctor, parse, serialize, dom round-trip, atomic save).
 - Serializer (LB4): `serialize_pmap()` writes vendor tags (`<POSKeyMapper><MAPPING><LAYOUT>`,
