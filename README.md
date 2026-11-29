@@ -27,6 +27,10 @@ Install (AUR): see `PKGBUILD` — `makepkg -si` gives `/usr/bin/pkteditor`.
     before exit, so it can never rewrite or pollute the vendor file;
   `--openlast-gate` → last-opened-file restore; `--shot` → offscreen renders (1920x1080/1366x768);
   `--bench` → structure gate + timing table (ctor, parse, serialize, dom round-trip, atomic save).
+- IPC gate (Phase 2): `b2/fakekd & b2/ipcg` → `press=1 inject=1 reload=1 bad=0`, exit 0 —
+  daemon-side bind/pump/send (`mapper_main` --live --ipc) against the same ipc library the
+  GUI talks to; run with the daemon and peer in the SAME filesystem context (the GUI's
+  XDG_RUNTIME_DIR), never from a sandboxed/background shell.
 - Serializer (LB4): `serialize_pmap()` writes vendor tags (`<POSKeyMapper><MAPPING><LAYOUT>`,
   mixed-case `<POSKey>/<Type>/<Value>/<Name>`) and hex-cp1252 POSKeys, so save→reload round-trips.
   The old form wrote `<POSKEY>` as raw 16-bit hex, which its own parser read back as POSKey 0.
