@@ -360,6 +360,8 @@ struct GuiApp {
     QToolButton * g_ribpdf = nullptr;
     QToolButton * g_ribtempl = nullptr;
     QToolButton * g_ribrestore2 = nullptr;
+    QToolButton * g_ribreconnect = nullptr;
+    QToolButton * g_ribinject = nullptr;
     QToolButton * g_ribmodadd = nullptr;
     QToolButton * g_ribmoddel = nullptr;
     QToolButton * g_ribset = nullptr;
@@ -575,12 +577,12 @@ struct GuiApp {
 #endif
 vwin = new QVBoxLayout(&win);
 
-menu = new QMenuBar(&win);
-    menu->setObjectName("menu");
-    const char *caps[5] = {"File", "Edit", "Modules", "Settings", "Help"};
-    for (int t = 0; t < 5; ++t)
-        fmenus[t] = menu->addMenu(QString::fromLatin1(caps[t]));
-    vwin->insertWidget(0, menu);
+    const char *caps[5] = {"File", "Edit", "Modules", "Settings", "Help"};   // the original has NO menu bar: the 5 groups are QMenus parented to the window, commands reachable via the ribbon buttons
+    for (int t = 0; t < 5; ++t) {
+        fmenus[t] = new QMenu(&win);
+        fmenus[t]->setObjectName(QStringLiteral("menu:%1").arg(QString::fromLatin1(caps[t])));
+        fmenus[t]->hide();
+    }
 
 accent = new QWidget(&win);
     accent->setObjectName("accent");
@@ -637,6 +639,8 @@ g_ribswap = nullptr; g_ribswap = add_rib(2, "rib_swap", "swap", "Swap");
 g_ribpdf = nullptr; g_ribpdf = add_rib(2, "rib_pdf", "doc", "PDF");
 g_ribtempl = nullptr; g_ribtempl = add_rib(2, "rib_templ", "pencil", "Tmpl");
 g_ribrestore2 = nullptr; g_ribrestore2 = add_rib(2, "rib_restore", "restore", "Restore");
+g_ribreconnect = add_rib(2, "rib_reconnect", "gear", "Reconnect");
+g_ribinject = add_rib(2, "rib_inject", "up", "Inject");
 
     g_ribmodadd = add_rib(3, "rib_modadd", "plus", "Mod+");
     g_ribmoddel = add_rib(3, "rib_moddel", "trash", "Mod-");
@@ -1642,7 +1646,8 @@ g_pick_fore = true;
       {"templ",&g_ribtempl,0,"menu:Open template"},{"swap",&g_ribswap,1,"menu:Swap"},
       {"pdf",&g_ribpdf,1,"menu:Export labels (PDF)"},{"copy",&g_ribcopy,1,"menu:Copy"},
       {"paste",&g_ribpaste,1,"menu:Paste"},{"del",&g_ribdels,1,"menu:Delete"},
-      {"about",&g_ribabout,4,"menu:About"} };
+      {"about",&g_ribabout,4,"menu:About"},
+      {"reconnect",&g_ribreconnect,1,"menu:Reconnect"},{"inject",&g_ribinject,1,"menu:Inject key"} };
     for (const PR &pr : prs) {
         QAction *aa = find_action(pr.tab, QString::fromLatin1(pr.act));
         if (aa && *pr.tb) {
@@ -1678,10 +1683,10 @@ g_pick_fore = true;
     }
     int run() {
     if (hard) {
-        QSet<QString> expect = {"menu", "accent", "ribbon", "mainrow", "statusbar"};
+        QSet<QString> expect = {"accent", "ribbon", "mainrow", "statusbar"};   // no menu bar (original has none); the menu: QMenus are invisible helpers
         QSet<QString> seen;
         for (QObject *ch : win.children()) {
-            if (ch->objectName() == QStringLiteral("menu")) { seen.insert(QStringLiteral("menu")); continue; }
+            if (ch->objectName().startsWith(QStringLiteral("menu:"))) continue;
             QWidget *wq = qobject_cast<QWidget *>(ch);
             if (!wq || wq->isHidden()) continue;
             seen.insert(wq->objectName());
@@ -2045,7 +2050,7 @@ g_pick_fore = true;
               if (!empty) { std::printf("clicktest FAIL: new file not empty\n"); ++gfail; } }
             // NOTE: QStyleHints::colorScheme() getter returns the PLATFORM value also after setColorScheme in this fork (probed) —
             //       the setter affects native-control rendering only, so no runtime assert here; API call is compile-proven.
-            if (paired != 9) { std::printf("clicktest FAIL: ribbon actions not paired (%d/9)\n", paired); ++gfail; }
+            if (paired != 11) { std::printf("clicktest FAIL: ribbon actions not paired (%d/11)\n", paired); ++gfail; }
             std::printf("dlg gate done\n");
         }
     }
