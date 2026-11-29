@@ -6,6 +6,7 @@ struct Layer { QString type = QStringLiteral("TEXT"); QString value; QString dep
                QString btf, rep, slow; /* BringToForeground/AutoRepeat/SlowOutput, decoded */ };
 struct Map  { int poskey = 0; QString print_text; int fore = -2, back = -2;
               QString fontdesc; QString icon;   // <Icon>: image file path shown on the key tile
+              bool icon_dirty = false;          // GUI explicitly set/cleared the icon (vs loaded file: preserve)
               QVector<Layer> layers; };
 struct Pmap { QString name; QVector<Map> maps; };
 struct KeyGeom { int x = 0, y = 0, w = 0, h = 0, parent = 0;

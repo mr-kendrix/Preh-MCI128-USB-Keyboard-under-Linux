@@ -1303,14 +1303,14 @@ g_pick_fore = true;
         const QString f = QInputDialog::getText(dlg, QStringLiteral("Image on key"),
             QStringLiteral("Image file (png/jpg):"), QLineEdit::Normal, QString(), &ok);
         if (!ok || f.trimmed().isEmpty()) return;
-        for (Map &mm : pm.maps) if (mm.poskey == pk_cur) { mm.icon = f.trimmed(); break; }
+        for (Map &mm : pm.maps) if (mm.poskey == pk_cur) { mm.icon = f.trimmed(); mm.icon_dirty = true; break; }
         { QImage im(f.trimmed());
           if (!im.isNull()) imgPrev->setPixmap(QPixmap::fromImage(im.scaled(QSize(64, 64), Qt::KeepAspectRatio))); }
         grid->update();
     });
     capRdo->connect(capRdo, &QRadioButton::clicked, [&]() {
         if (pk_cur < 0) return;
-        for (Map &mm : pm.maps) if (mm.poskey == pk_cur) { mm.icon.clear(); break; }
+        for (Map &mm : pm.maps) if (mm.poskey == pk_cur) { mm.icon.clear(); mm.icon_dirty = true; break; }
         grid->update();
     });
     f_flags = [&]() { const int i = (g_row_hint >= 0 ? g_row_hint : layerW->currentRow());
@@ -2110,7 +2110,7 @@ g_pick_fore = true;
                 f_save();
                 {   // icon roundtrip: model icon -> dom write -> dom_view reads it back
                   if (!pm.maps.isEmpty()) {
-                      pm.maps[0].icon = QStringLiteral("/tmp/pkt_clean_1920.png");
+                      pm.maps[0].icon = QStringLiteral("/tmp/pkt_clean_1920.png"); pm.maps[0].icon_dirty = true;
                       f_save();
                       QFile vf2(path); const QByteArray rb = vf2.open(QIODevice::ReadOnly) ? vf2.readAll() : QByteArray(); vf2.close();
                       DomDoc dd;

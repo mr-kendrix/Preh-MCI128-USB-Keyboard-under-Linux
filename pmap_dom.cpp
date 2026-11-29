@@ -356,17 +356,23 @@ static QByteArray dom_apply_model_impl(DomDoc &d, const Pmap &pm, QString &err)
             }
         }
         // POSKey text style untouched on reuse; layers:
-        {   // <Icon>: write when the model icon differs from the file's
-            QString viewIcon;
-            for (int i = 0; i < view.maps.size(); ++i)
-                if (view.maps[i].poskey == m.poskey) { viewIcon = view.maps[i].icon; break; }
-            if (m.icon != viewIcon) {
-                if (const int ic = dom_find_child(d, me, QStringLiteral("Icon")); ic >= 0) {
-                    if (m.icon.isEmpty()) dom_set_text(d, ic, QByteArray());
-                    else dom_set_text(d, ic, format_hex_like(dom_text(d, ic), to_hex_cp1252(m.icon)).toUtf8());
-                } else if (!m.icon.isEmpty()) {
-                    const int ne = dom_new_elem(d, QStringLiteral("Icon"), to_hex_cp1252(m.icon));
-                    if (ne >= 0) d.pool[me].children.append(ne);
+        {   // <Icon>: the model carries the icon only when the GUI explicitly
+            // set/cleared it (icon_dirty). For loaded maps the file's icon payload
+            // (vendor base64 PNG) is OPAQUE and must survive untouched — the GUI
+            // never parses it (parse_pmap carries no icon), so rewriting from an
+            // empty model icon destroys it.
+            if (m.icon_dirty) {
+                QString viewIcon;
+                for (int i = 0; i < view.maps.size(); ++i)
+                    if (view.maps[i].poskey == m.poskey) { viewIcon = view.maps[i].icon; break; }
+                if (m.icon != viewIcon) {
+                    if (const int ic = dom_find_child(d, me, QStringLiteral("Icon")); ic >= 0) {
+                        if (m.icon.isEmpty()) dom_set_text(d, ic, QByteArray());
+                        else dom_set_text(d, ic, format_hex_like(dom_text(d, ic), to_hex_cp1252(m.icon)).toUtf8());
+                    } else if (!m.icon.isEmpty()) {
+                        const int ne = dom_new_elem(d, QStringLiteral("Icon"), to_hex_cp1252(m.icon));
+                        if (ne >= 0) d.pool[me].children.append(ne);
+                    }
                 }
             }
         }
