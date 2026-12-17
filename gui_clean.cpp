@@ -600,7 +600,10 @@ struct GuiApp {
         if (!m.print_text.isEmpty()) g_labels.insert(m.poskey, m.print_text);
 
     win.setObjectName("win");
-    win.resize(1100, 640);
+    win.resize(1240, 700);
+    {   const QRect avail = QGuiApplication::primaryScreen()->availableGeometry();
+        win.setGeometry(QRect(avail.center() - QPoint(win.width() / 2, win.height() / 2), win.size())); }
+
     win.setStyleSheet("#win{background-color:#eceef2;}");
 #if QT_VERSION >= QT_VERSION_CHECK(6, 8, 0)
     if (auto *sh = QGuiApplication::styleHints()) sh->setColorScheme(Qt::ColorScheme::Light);
@@ -821,6 +824,10 @@ cbDetect = new QCheckBox(setdlg); cbDetect->setObjectName("cbDetect");
 cbStart = new QCheckBox(setdlg); cbStart->setObjectName("cbStart");
 cbMin = new QCheckBox(setdlg); cbMin->setObjectName("cbMin");
 cbOpen = new QCheckBox(setdlg); cbOpen->setObjectName("cbOpen");
+    cbDetect->setText(QStringLiteral("Detect keyboard automatically"));
+    cbStart->setText(QStringLiteral("Start automatically with the system"));
+    cbMin->setText(QStringLiteral("Start minimized"));
+    cbOpen->setText(QStringLiteral("Open the last file at start"));
 dateLbl = new QLabel(setdlg); dateLbl->setObjectName("dateLbl");
 dateCombo = new QComboBox(setdlg); dateCombo->setObjectName("dateCombo");
     dateCombo->addItems({QStringLiteral("DD.MM.YYYY"), QStringLiteral("MM/DD/YYYY"), QStringLiteral("YYYY-MM-DD")});
@@ -946,7 +953,8 @@ sampleLbl = new QLabel(dlg); sampleLbl->setObjectName("sampleLbl");
     dlg->setStyleSheet(QStringLiteral(
         "QGroupBox{font-weight:600;border:1px solid #c5cbd3;border-radius:4px;margin-top:14px;padding:12px 8px 8px 8px;}"
         "QGroupBox::title{subcontrol-origin:margin;left:10px;padding:0 4px;}"
-        "QPushButton#saveBtn{background:#4f7d96;color:white;padding:6px 22px;border-radius:3px;font-weight:600;}"
+        "QSpinBox::up-button,QSpinBox::down-button{width:20px;}"
+        "QPushButton#saveBtn{background:#4f7d96;color:#ffffff;padding:6px 22px;border-radius:3px;font-weight:600;border:1px solid #436b81;}"
         "QPushButton#saveBtn:hover{background:#436b81;}"));
     dlgTitle->setStyleSheet(QStringLiteral("font-size:13pt;font-weight:600;"));
     addbtn->setText(QStringLiteral("+"));       addbtn->setToolTip(QStringLiteral("Add layer"));
@@ -958,10 +966,15 @@ sampleLbl = new QLabel(dlg); sampleLbl->setObjectName("sampleLbl");
     foreLbl->setText(QStringLiteral("Text color:")); backLbl->setText(QStringLiteral("Key color:"));
     capFld->setPlaceholderText(QStringLiteral("Key caption"));
     edit->setPlaceholderText(QStringLiteral("Text to type, or macros like {Ctrl+c}"));
+    appPath->setPlaceholderText(QStringLiteral("e.g. /usr/bin/soffice"));
+    appPars->setPlaceholderText(QStringLiteral("Command-line arguments"));
+    appShort->setPlaceholderText(QStringLiteral("Shortcut name for the desktop"));
+    webLink->setPlaceholderText(QStringLiteral("https://example.com"));
+    webPars->setPlaceholderText(QStringLiteral("URL parameters"));
     btfFld->setText(QStringLiteral("Bring window to front")); repFld->setText(QStringLiteral("Auto repeat"));
     slwFld->setText(QStringLiteral("Slow output"));
     previewLbl->hide();                          // the text box below shows the same text
-    previewBox->setMaximumHeight(90);
+    previewBox->setMaximumHeight(64);
     macroSlots->setMaximumHeight(72);
     appearLbl->hide(); spinl->hide();           // layer is chosen in the list; the spin box stays only for the scripted gates
     forePick->setFixedSize(30, 28); backPick->setFixedSize(30, 28); fontBtn->setFixedSize(30, 28);
@@ -1028,6 +1041,7 @@ sampleLbl = new QLabel(dlg); sampleLbl->setObjectName("sampleLbl");
     QVBoxLayout *gpv = new QVBoxLayout(gP);
     gpv->addWidget(previewBox);
 
+    gA->setMinimumHeight(180); gF->setMinimumHeight(170); gP->setMinimumHeight(100);
     QVBoxLayout *rightc = new QVBoxLayout;
     rightc->addWidget(gA); rightc->addWidget(gF, 1); rightc->addWidget(gP);
     QHBoxLayout *body = new QHBoxLayout;
@@ -1045,6 +1059,7 @@ rHdr = new QLabel(rdlg); rHdr->setObjectName("rHdr");
 rList = new QListWidget(rdlg); rList->setObjectName("rList");
 
 rPick = new QPushButton(rdlg); rPick->setObjectName("rPick");
+    rPick->setText(QStringLiteral("Restore selected"));
     rlv->addWidget(rHdr); rlv->addWidget(rList); rlv->addWidget(rPick);
 
 knewdlg = new QDialog(&win);
@@ -1057,6 +1072,12 @@ knProc = new QRadioButton(knewdlg);
 procFld = new QLineEdit(knewdlg);
 knList = new QPushButton(knewdlg); knList->setObjectName("klist");
 knNext = new QPushButton(knewdlg); knNext->setObjectName("knext");
+    knAlways->setText(QStringLiteral("Always"));
+    knProc->setText(QStringLiteral("Only in one process:"));
+    procFld->setPlaceholderText(QStringLiteral("Process name, e.g. Notepad.exe"));
+    knList->setText(QStringLiteral("Pick process…"));
+    knNext->setText(QStringLiteral("Next: add layer"));
+    knAlways->setChecked(true);
     knv->addWidget(knq); knv->addWidget(knAlways); knv->addWidget(knProc);
     knv->addWidget(procFld); knv->addWidget(knList); knv->addWidget(knNext);
 
@@ -1067,6 +1088,8 @@ dpv = new QVBoxLayout(dproc);
 winW = new QListWidget(dproc); winW->setMinimumSize(240, 24);
 procPick = new QComboBox(dproc);
 winBtn = new QPushButton(dproc); winBtn->setObjectName("winprobe");
+    winBtn->setText(QStringLiteral("Active window (3 s)"));
+    winBtn->setToolTip(QStringLiteral("Pick the window you bring to the front within 3 seconds"));
     dpv->addWidget(winW); dpv->addWidget(procPick); dpv->addWidget(winBtn);
 
 
@@ -1118,7 +1141,7 @@ pk_cur = -1;
                 capPrev->setText(mp ? mp->print_text : QString());
                 capPrev->setStyleSheet(css.isEmpty() ? QString() : QStringLiteral("QLabel#capPrev{") + css + "}");
                 QImage im; if (mp && !mp->icon.isEmpty()) im = QImage(mp->icon);
-                if (!im.isNull()) { const int side = 64; imgPrev->setPixmap(QPixmap::fromImage(im.scaled(QSize(side, side), Qt::KeepAspectRatio))); imgPrev->show(); }
+                if (!im.isNull()) { const int side = 40; imgPrev->setPixmap(QPixmap::fromImage(im.scaled(QSize(side, side), Qt::KeepAspectRatio))); imgPrev->show(); }
                 else { imgPrev->setText(QStringLiteral("(no image)")); }
             }
             edit->setText(ly && ty == QLatin1String("TEXT") ? ly->value : QString());
@@ -1165,8 +1188,15 @@ pk_cur = -1;
             delbtn->setVisible(ly && !ly->dependency.isEmpty());
         }
         g_in_load = false;
-        dlg->resize(qMin(780, win.width() - 12), qMin(600, win.height() - 12));
-        dlg->move(win.geometry().center() - dlg->rect().center());
+        const int dw = qMin(852, qMax(win.width() - 24, 320));
+        const int dh = qMin(652, qMax(win.height() - 24, 240));
+        const QRect wsf = win.frameGeometry();
+        const QRect avail = QGuiApplication::primaryScreen()->availableGeometry();
+        int dx = wsf.center().x() - dw / 2;
+        int dy = wsf.center().y() - dh / 2;
+        dx = qBound(avail.left(), dx, qMax(avail.left(), avail.right() - dw));
+        dy = qBound(avail.top(), dy, qMax(avail.top(), avail.bottom() - dh));
+        dlg->setGeometry(QRect(dx, dy, dw, dh));
         dlg->show();
     };
     open_dialog = [&](int pk) {
@@ -1176,7 +1206,8 @@ pk_cur = -1;
         bool has = false;
         for (const Map &mm : pm.maps) if (mm.poskey == pk && !mm.layers.isEmpty()) has = true;
         if (!has) {
-            knewdlg->setGeometry(QRect(6, 6, qMin(420, win.width() - 12), 240));
+            const int kw = qMin(420, win.width() - 24);
+            knewdlg->setGeometry(QRect(win.frameGeometry().center() - QPoint(kw / 2, 150), QSize(kw, 300)));
             knq->setText(QStringLiteral("Always, or only in one process?"));
             knewdlg->show();
             dlg->hide();
@@ -1309,7 +1340,7 @@ g_pick_fore = true;
         if (!ok || f.trimmed().isEmpty()) return;
         for (Map &mm : pm.maps) if (mm.poskey == pk_cur) { mm.icon = f.trimmed(); mm.icon_dirty = true; break; }
         { QImage im(f.trimmed());
-          if (!im.isNull()) imgPrev->setPixmap(QPixmap::fromImage(im.scaled(QSize(64, 64), Qt::KeepAspectRatio))); }
+          if (!im.isNull()) imgPrev->setPixmap(QPixmap::fromImage(im.scaled(QSize(40, 40), Qt::KeepAspectRatio))); }
         grid->update();
     });
     capRdo->connect(capRdo, &QRadioButton::clicked, [&]() {
@@ -1570,7 +1601,8 @@ g_pick_fore = true;
     rPick->connect(rPick, &QPushButton::clicked, [&]() { f_restore(); });
     f_openrestore = [&]() {
         f_refresh_backups();
-        rdlg->setGeometry(QRect(6, 6, qMin(420, win.width() - 12), 300));
+        const int rw = qMin(420, win.width() - 24);
+        rdlg->setGeometry(QRect(win.frameGeometry().center() - QPoint(rw / 2, 150), QSize(rw, 300)));
         rdlg->show();
     };
     f_close_restore = [&]() { rdlg->hide(); };
@@ -1729,8 +1761,8 @@ g_pick_fore = true;
         st.datefmt = dateCombo->currentText();
         st.lang = langEn->isChecked() ? 0 : 1;
         dateLbl->setText(QStringLiteral("Date format: %1").arg(st.datefmt));
-        setdlg->setGeometry(QRect(6, ribbon->geometry().bottom() + 4, qMin(420, win.width() - 12),
-                                 qMin(420, win.height() - ribbon->geometry().bottom() - 16)));
+        const int sw = qMin(420, win.width() - 24);
+        setdlg->setGeometry(QRect(win.frameGeometry().center() - QPoint(sw / 2, 160), QSize(sw, 320)));
         setdlg->show();
     };
     for (QObject *ch : ribgrp[3]->children()) {
@@ -1823,7 +1855,8 @@ g_pick_fore = true;
             winW->addItem(QStringLiteral("%1 - pid %2").arg(wp.first).arg(wp.second));
         procPick->clear();
         for (const QString &pr : procs_of(pm)) procPick->addItem(pr);
-        dproc->setGeometry(QRect(6, 6, qMin(420, win.width() - 12), 300));
+        const int dw2 = qMin(420, win.width() - 24);
+        dproc->setGeometry(QRect(win.frameGeometry().center() - QPoint(dw2 / 2, 150), QSize(dw2, 300)));
         dproc->show();
     };
     knList->connect(knList, &QPushButton::clicked, [&]() { f_winprobe(); });
@@ -1835,6 +1868,45 @@ g_pick_fore = true;
     };
     setmin();
     win.show();
+    if (const char *od = getenv("PKT_OPEN_DIALOG")) {
+        open_dialog(atoi(od));   // debug: open a key dialog at startup
+        if (getenv("PKT_REAL_SHOT")) {   // debug: grab the shown dialog for inspection
+            QCoreApplication::processEvents();
+            if (!knewdlg->isHidden()) {   // the unassigned-key flow opens the wizard first
+                if (knewdlg->grab().save(QStringLiteral("/tmp/pkt_real_wizard.png"))) std::printf("real wizard shot ok\n");
+                QFile wdbg(QStringLiteral("/tmp/pkt_wiz_debug.txt"));
+                if (wdbg.open(QIODevice::WriteOnly | QIODevice::Text)) {
+                    QTextStream os(&wdbg);
+                    os << "knq: '" << knq->text() << "'\n"
+                       << "knAlways: '" << knAlways->text() << "' checked=" << knAlways->isChecked() << "\n"
+                       << "knProc: '" << knProc->text() << "'\n"
+                       << "procFld placeholder: '" << procFld->placeholderText() << "' text: '" << procFld->text() << "'\n"
+                       << "knList: '" << knList->text() << "'\n"
+                       << "knNext: '" << knNext->text() << "'\n";
+                    wdbg.close();
+                }
+            }
+            if (dlg && !dlg->isHidden()) {   // assigned keys open dlg directly; unassigned ones show the wizard
+                QFile dbg(QStringLiteral("/tmp/pkt_dlg_debug.txt"));
+                if (dbg.open(QIODevice::WriteOnly | QIODevice::Text)) {
+                    QTextStream os(&dbg);
+                    os << "dpi=" << qApp->devicePixelRatio() << " win=" << win.size().width() << "x" << win.size().height() << "\n";
+                    if (dlg->layout()) os << "dlg layout sz=" << dlg->layout()->sizeHint().width() << "x" << dlg->layout()->sizeHint().height() << "\n";
+                    os << "dlg size=" << dlg->size().width() << "x" << dlg->size().height() << " pos=" << dlg->pos().x() << "," << dlg->pos().y() << "\n";
+                    os << "  win screen: " << (win.screen() ? win.screen()->name() : QStringLiteral("<null>")) << " avail: " << QGuiApplication::primaryScreen()->availableGeometry().x() << "," << QGuiApplication::primaryScreen()->availableGeometry().y() << " " << QGuiApplication::primaryScreen()->availableGeometry().width() << "x" << QGuiApplication::primaryScreen()->availableGeometry().height() << "\n";
+                    os << "  isVisible: " << dlg->isVisible() << "\n";
+                    os << "  edit: '" << edit->text() << "' cap: '" << capFld->text() << "'\n";
+                    os << "  appPath: '" << appPath->text() << "' webLink: '" << webLink->text() << "'\n";
+                    os << "  layerW count: " << layerW->count() << "\n";
+                    os << "  layerW item0: " << (layerW->count() ? layerW->item(0)->text() : "<none>") << "\n";
+                    os << "  sampleLbl css: " << sampleLbl->styleSheet().left(120) << "\n";
+                    os << "  capPrev css: " << capPrev->styleSheet().left(120) << "\n";
+                    dbg.close();
+                }
+                if (dlg->grab().save(QStringLiteral("/tmp/pkt_real_dialog.png"))) std::printf("real dialog shot ok\n");
+            }
+        }
+    }
 
     g_t_ctor_end = std::chrono::steady_clock::now();
 
@@ -1881,7 +1953,7 @@ g_pick_fore = true;
             setmin();
             if (const char *tn = getenv("PKT_SHOT_TAB"))      // screenshots of the other ribbon tabs: PKT_SHOT_TAB=1..5
                 if (auto *tb = win.findChild<QToolButton *>(QStringLiteral("tabBtn%1").arg(QString::fromLatin1(tn)))) tb->click();
-            if (getenv("PKT_SHOW_SETTINGS")) { setdlg->setGeometry(QRect(6, 6, qMin(420, sh.w - 12), 320)); setdlg->show(); }
+            if (getenv("PKT_SHOW_SETTINGS")) { const int sw2 = qMin(420, sh.w - 24); setdlg->setGeometry(QRect(win.frameGeometry().center() - QPoint(sw2 / 2, 160), QSize(sw2, 320))); setdlg->show(); }
             if (const char *dk = getenv("PKT_SHOT_DIALOG")) {   // PKT_SHOT_DIALOG=<poskey>: also render the key dialog
                 dlg_refresh(atoi(dk)); if (layerW->count()) layerW->setCurrentRow(0); QCoreApplication::processEvents();
                 if (dlg->grab().save(QStringLiteral("/tmp/pkt_dialog_%1.png").arg(sh.w))) std::printf("dialog shot ok\n");
@@ -1892,6 +1964,30 @@ g_pick_fore = true;
         }
     }
     if (dlgategate && true) {
+        // --- text gate (the "popup without text" bug): every radio/checkbox/push button
+        // must carry text (icon-only tool buttons need a tooltip); every line edit needs a
+        // placeholderText. Walks ALL overlay dialogs, independent of the file's contents,
+        // so a fixture without empty keys can never turn this into a vacuous pass.
+        {
+            int tbad = 0;
+            auto chk = [&](QWidget *d, const char *which) {
+                for (QRadioButton *r : d->findChildren<QRadioButton *>())
+                    if (r->text().isEmpty()) { std::printf("clicktest FAIL: text gate: %s radio '%s' has no text\n", which, r->objectName().toUtf8().constData()); ++tbad; }
+                for (QCheckBox *c : d->findChildren<QCheckBox *>())
+                    if (c->text().isEmpty()) { std::printf("clicktest FAIL: text gate: %s checkbox '%s' has no text\n", which, c->objectName().toUtf8().constData()); ++tbad; }
+                for (QPushButton *b : d->findChildren<QPushButton *>())
+                    if (b->text().isEmpty() && b->toolTip().isEmpty()) { std::printf("clicktest FAIL: text gate: %s button '%s' has no text/tooltip\n", which, b->objectName().toUtf8().constData()); ++tbad; }
+                for (QToolButton *tb : d->findChildren<QToolButton *>())
+                    if (tb->text().isEmpty() && tb->toolTip().isEmpty() && tb->icon().isNull()) { std::printf("clicktest FAIL: text gate: %s toolbutton '%s' has no text/tooltip/icon\n", which, tb->objectName().toUtf8().constData()); ++tbad; }
+                for (QLineEdit *le : d->findChildren<QLineEdit *>())
+                    // qt_spinbox_lineedit is the QSpinBox-internal line edit, not a user field
+                    if (le->objectName() != QLatin1String("qt_spinbox_lineedit") && le->placeholderText().isEmpty())
+                        { std::printf("clicktest FAIL: text gate: %s lineedit '%s' has no placeholder\n", which, le->objectName().toUtf8().constData()); ++tbad; }
+            };
+            chk(dlg, "dlg"); chk(knewdlg, "knewdlg"); chk(setdlg, "setdlg"); chk(rdlg, "rdlg"); chk(dproc, "dproc");
+            if (tbad == 0) std::printf("text gate ok: every dialog control carries text\n");
+            gfail += tbad;
+        }
         // --- sandbox: run the whole clicktest on a temp copy + temp undo dir, then restore
         // the real file byte-exactly at the end. The gate's saves go to the temp file, so a
         // crash or a FAIL cannot leave the real vendor file rewritten (or the real undo dir
