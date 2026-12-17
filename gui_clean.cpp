@@ -2220,6 +2220,53 @@ g_pick_fore = true;
                       for (const Map &mm : bk2.maps) if (mm.poskey == pm.maps[0].poskey && mm.icon == pm.maps[0].icon) found = true;
                       if (!found) { std::printf("clicktest FAIL: icon not saved\n"); ++gfail; }
                   } }
+                {   // icon ATTACH path (review item 2): a MAP WITHOUT an <Icon> element must
+                    // gain one when the model sets an icon (dom_new_elem branch). The fixture's
+                    // MAPs all carry <Icon>, so strip the element from the temp copy first —
+                    // the hand-made-file scenario. Attach = tag present + hex payload + roundtrip.
+                    if (!pm.maps.isEmpty()) {
+                        const QString pkHex = to_hex_cp1252(QString::number(pm.maps[0].poskey));
+                        QFile vf(path);
+                        QString s;
+                        if (vf.open(QIODevice::ReadOnly)) { s = QString::fromUtf8(vf.readAll()); vf.close(); }
+                        int blk = -1, blkEnd = -1;
+                        for (int pos = 0; (pos = s.indexOf(QStringLiteral("<MAP>"), pos)) >= 0; ) {
+                            const int end = s.indexOf(QStringLiteral("</MAP>"), pos);
+                            if (end < 0) break;
+                            if (s.mid(pos, end - pos).contains(pkHex)) { blk = pos; blkEnd = end + 6; break; }
+                            pos = end + 6;
+                        }
+                        const int iStart = blk >= 0 ? s.indexOf(QStringLiteral("<Icon>"), blk) : -1;
+                        const int iEnd = iStart >= 0 ? s.indexOf(QStringLiteral("</Icon>"), iStart) : -1;
+                        if (blk < 0 || iStart < 0 || iEnd < 0 || iEnd + 7 > blkEnd) {
+                            std::printf("clicktest FAIL: icon-attach setup: no <Icon> in MAP %s\n", pkHex.toUtf8().constData()); ++gfail;
+                        } else {
+                            s.remove(iStart, iEnd + 7 - iStart);
+                            write_atomic(path, s.toUtf8());
+                            pm.maps[0].icon = QStringLiteral("/tmp/pkt_attach_test.png");
+                            pm.maps[0].icon_dirty = true;
+                            f_save();
+                            QFile vf2(path);
+                            QString ab;
+                            if (vf2.open(QIODevice::ReadOnly)) { ab = QString::fromUtf8(vf2.readAll()); vf2.close(); }
+                            const QString hx = to_hex_cp1252(pm.maps[0].icon).toLower();
+                            // tag check scoped to THIS map's block — other MAPs keep their <Icon>
+                            int ob = -1, oe = -1;
+                            for (int pos = 0; (pos = ab.indexOf(QStringLiteral("<MAP>"), pos)) >= 0; ) {
+                                const int end = ab.indexOf(QStringLiteral("</MAP>"), pos);
+                                if (end < 0) break;
+                                if (ab.mid(pos, end - pos).contains(pkHex)) { ob = pos; oe = end; break; }
+                                pos = end + 6;
+                            }
+                            const bool hasTag = ob >= 0 && ab.mid(ob, oe - ob).contains(QStringLiteral("<Icon>"));
+                            const bool hasHex = ab.toLower().contains(hx);
+                            DomDoc dd; const bool okd = dom_parse(ab.toUtf8(), dd);
+                            const Pmap bk3 = okd ? dom_view(dd) : Pmap{};
+                            bool rt = false;
+                            for (const Map &mm : bk3.maps) if (mm.poskey == pm.maps[0].poskey && mm.icon == pm.maps[0].icon) rt = true;
+                            if (!hasTag || !hasHex || !rt) { std::printf("clicktest FAIL: icon attach broken (tag=%d hex=%d roundtrip=%d)\n", hasTag, hasHex, rt); ++gfail; }
+                        }
+                    } }
                 {   // P0-1 gate: black key color + white text must be visible (white != -2)
                   if (!pm.maps.isEmpty()) {
                       Map &probe = pm.maps[0];
@@ -2282,6 +2329,29 @@ g_pick_fore = true;
                     if (!vf2.open(QIODevice::ReadOnly)) { std::printf("clicktest FAIL: undo file unreadable\n"); ++gfail; }
                     else { const QByteArray now = vf2.readAll(); vf2.close();
                            if (now != want) { std::printf("clicktest FAIL: undo content mismatch want=%d now=%d\n", (int)want.size(), (int)now.size()); ++gfail; } }
+                    // review item 3: undo across TWO consecutive real saves — the second
+                    // undo must land on the PREVIOUS backup (the stack advanced by exactly one).
+                    {
+                        std::error_code ec3;
+                        std::vector<std::string> baks;
+                        for (const auto &ent : std::filesystem::directory_iterator(std::filesystem::path(undoDir.toStdString()), ec3))
+                            if (ent.path().filename().extension() == ".pmap") baks.push_back(ent.path().filename().string());
+                        std::sort(baks.begin(), baks.end());
+                        if (baks.size() < 2) { std::printf("clicktest FAIL: double undo needs 2 backups, have %zu\n", baks.size()); ++gfail; }
+                        else {
+                            const QByteArray want2 = [&]() -> QByteArray {
+                                QFile f(undoDir + QLatin1Char('/') + QString::fromStdString(baks[baks.size() - 2]));
+                                if (f.open(QIODevice::ReadOnly)) { QByteArray b = f.readAll(); f.close(); return b; }
+                                return QByteArray();
+                            }();
+                            f_undo();
+                            QFile vf3(path);
+                            QByteArray now3;
+                            if (vf3.open(QIODevice::ReadOnly)) { now3 = vf3.readAll(); vf3.close(); }
+                            if (now3.isEmpty()) { std::printf("clicktest FAIL: second undo file unreadable\n"); ++gfail; }
+                            else if (now3 != want2) { std::printf("clicktest FAIL: second undo != previous backup (want=%d now=%d)\n", (int)want2.size(), (int)now3.size()); ++gfail; }
+                        }
+                    }
                 }
                 }
             }
@@ -2446,6 +2516,32 @@ g_pick_fore = true;
               if (g_recent.isEmpty() || g_recent[0] != path) { std::printf("clicktest FAIL: wizard recent not pushed\n"); ++gfail; }
               if (!pathlbl->text().contains(QStringLiteral("rules for"))) { std::printf("clicktest FAIL: wizard status missing process\n"); ++gfail; }
               if (!pm.maps.isEmpty()) { std::printf("clicktest FAIL: wizard model not empty\n"); ++gfail; }
+            }
+            {   // wizard cancel paths (review item 1): cancelling ANY step must leave
+                // path + recent + model untouched. The seam cancels the step under test and
+                // answers "Create" for the LATER steps — a missing abort runs the wizard
+                // through and the asserts below go red (negative-control verified).
+                const QString pathBefore = path;
+                const int recentBefore = g_recent.size();
+                const QString recentFirst = g_recent.isEmpty() ? QString() : g_recent[0];
+                const int mapsBefore = pm.maps.size();
+                const struct { const char *which; QString name, proc, done; } cases[] = {
+                    { "step1-name",    QString(),                         QStringLiteral("Always"), QStringLiteral("Create") },
+                    { "step2-proc",    QStringLiteral("cancel-test.pmap"), QString(),                QStringLiteral("Create") },
+                    { "step3-confirm", QStringLiteral("cancel-test.pmap"), QStringLiteral("Always"), QStringLiteral("Cancel") },
+                };
+                for (const auto &cs : cases) {
+                    int step = 0;
+                    g_ask = [&](const QString &, const QString &, const QStringList &, int) -> QString {
+                        ++step;
+                        return step == 1 ? cs.name : step == 2 ? cs.proc : cs.done;
+                    };
+                    f_newwizard();
+                    g_ask = nullptr;
+                    if (path != pathBefore) { std::printf("clicktest FAIL: wizard cancel %s changed the path\n", cs.which); ++gfail; }
+                    if (g_recent.size() != recentBefore || (!g_recent.isEmpty() && g_recent[0] != recentFirst)) { std::printf("clicktest FAIL: wizard cancel %s touched recent\n", cs.which); ++gfail; }
+                    if (pm.maps.size() != mapsBefore) { std::printf("clicktest FAIL: wizard cancel %s touched the model\n", cs.which); ++gfail; }
+                }
             }
             // --- sandbox teardown: restore the real file/dirs byte-exactly, drop temp artifacts ---
             if (!gateTmpFile.isEmpty()) {
